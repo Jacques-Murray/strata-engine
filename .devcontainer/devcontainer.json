@@ -3,28 +3,10 @@
     "build": {
         "dockerfile": "Dockerfile"
     },
-    "runArgs": [
-        "--device=/dev/dri:/dev/dri"
-    ],
-    // WSLg display passthrough. Assumes Docker Engine running inside the WSL2
-    // distro (not Docker Desktop, whose VM exposes these under
-    // /run/desktop/mnt/host/wslg instead).
-    "mounts": [
-        // X11: WSLg's X server socket (/tmp/.X11-unix in the distro links here).
-        "source=/mnt/wslg/.X11-unix,target=/tmp/.X11-unix,type=bind,readonly",
-        // Wayland socket (runtime-dir/wayland-0) and PulseAudio socket.
-        "source=/mnt/wslg,target=/mnt/wslg,type=bind"
-    ],
     "containerEnv": {
-        // WSLg always serves X11 on :0 and Wayland as wayland-0. These are set
-        // literally because localEnv may resolve on the Windows side, where
-        // neither variable exists.
-        "DISPLAY": ":0",
-        "WAYLAND_DISPLAY": "wayland-0",
-        // Must be the directory containing the Wayland socket.
-        "XDG_RUNTIME_DIR": "/mnt/wslg/runtime-dir",
-        // Audio for Phase 4 (ALSA/Pulse via WSLg's PulseAudio server).
-        "PULSE_SERVER": "unix:/mnt/wslg/PulseServer"
+        "DISPLAY": "${localEnv:DISPLAY}",
+        "WAYLAND_DISPLAY": "${localEnv:WAYLAND_DISPLAY}",
+        "XDG_RUNTIME_DIR": "/tmp"
     },
     "customizations": {
         "vscode": {

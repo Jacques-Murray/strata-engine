@@ -1,6 +1,12 @@
 [package]
 name = "strata_core"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
 
 [dependencies]
+glam = { workspace = true }
+
+[lints]
+workspace = true

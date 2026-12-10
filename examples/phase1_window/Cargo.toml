@@ -8,3 +8,6 @@ strata_app = { path = "../../crates/strata_app" }
 strata_core = { path = "../../crates/strata_core" }
 env_logger = { workspace = true }
 log = { workspace = true }
+
+[lints]
+workspace = true

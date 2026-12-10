@@ -1,9 +1,14 @@
 [package]
 name = "strata_render"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
 
 [dependencies]
 wgpu = { workspace = true }
 winit = { workspace = true }
 log = { workspace = true }
+
+[lints]
+workspace = true

@@ -1,7 +1,10 @@
+#![forbid(unsafe_code)]
+
 use std::sync::Arc;
+use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
-/// Encapsulates the wgpu device, queue, and window swapchain surface.
+/// Encapsulates the `wgpu` instance, device, queue, and window swapchain surface.
 pub struct RenderContext {
     instance: wgpu::Instance,
     window: Arc<Window>,
@@ -9,20 +12,20 @@ pub struct RenderContext {
     device: wgpu::Device,
     queue: wgpu::Queue,
     config: wgpu::SurfaceConfiguration,
-    size: winit::dpi::PhysicalSize<u32>,
+    size: PhysicalSize<u32>,
 }
 
 impl RenderContext {
-    /// Initializes wgpu asynchronously for the given window.
+    /// Initializes `wgpu` asynchronously for the given OS window.
+    ///
+    /// # Errors
+    /// Returns an error string if surface creation, adapter selection, or device creation fails.
     pub async fn new(window: Arc<Window>) -> Result<Self, String> {
         let size = window.inner_size();
 
-        // wgpu 31: `InstanceDescriptor` no longer implements `Default`. Passing the
-        // window as the display handle lets the GL backend present on Wayland/X11.
-        // `Backends::default()` is `Backends::all()`.
-        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_with_display_handle(
-            Box::new(Arc::clone(&window)),
-        ));
+        let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
+        desc.backends = wgpu::Backends::all();
+        let instance = wgpu::Instance::new(desc);
 
         let surface = instance
             .create_surface(Arc::clone(&window))
@@ -43,11 +46,16 @@ impl RenderContext {
             .await
             .map_err(|e| format!("Failed to request device: {e}"))?;
 
-        let config = surface
-            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
-            .ok_or_else(|| "Surface incompatible with adapter".to_string())?;
+        let width = size.width.max(1);
+        let height = size.height.max(1);
 
-        surface.configure(&device, &config);
+        let config = surface
+            .get_default_config(&adapter, width, height)
+            .ok_or_else(|| "Surface is incompatible with selected GPU adapter".to_string())?;
+
+        if size.width > 0 && size.height > 0 {
+            surface.configure(&device, &config);
+        }
 
         Ok(Self {
             instance,
@@ -61,29 +69,44 @@ impl RenderContext {
     }
 
     /// Reconfigures the swapchain when the OS window is resized.
-    pub fn resize(&mut self, new_size: winit::dpi::PhysicalSize<u32>) {
+    /// Ignores zero-sized dimensions (e.g., when minimized).
+    pub fn resize(&mut self, new_size: PhysicalSize<u32>) {
+        self.size = new_size;
         if new_size.width > 0 && new_size.height > 0 {
-            self.size = new_size;
             self.config.width = new_size.width;
             self.config.height = new_size.height;
             self.surface.configure(&self.device, &self.config);
         }
     }
 
+    /// Recreates the underlying window surface and reconfigures the swapchain after surface loss.
+    fn recreate_surface(&mut self) -> Result<(), String> {
+        self.surface = self
+            .instance
+            .create_surface(Arc::clone(&self.window))
+            .map_err(|e| format!("Failed to recreate lost surface: {e}"))?;
+
+        if self.size.width > 0 && self.size.height > 0 {
+            self.surface.configure(&self.device, &self.config);
+        }
+        Ok(())
+    }
+
     /// Renders a single frame cleared to the specified background color.
     ///
-    /// Transient surface states (occluded, timeout, outdated, lost) are recovered
-    /// from internally and the frame is skipped; only unrecoverable failures are
-    /// returned as errors.
+    /// Implements the full [`wgpu::CurrentSurfaceTexture`] recovery table per SRS FR-1.5.
+    ///
+    /// # Errors
+    /// Returns an error string if surface recreation fails.
     pub fn render_clear(&mut self, color: wgpu::Color) -> Result<(), String> {
-        let output = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(texture) => texture,
-            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => {
-                drop(texture);
-                self.surface.configure(&self.device, &self.config);
-                return Ok(());
-            }
-            wgpu::CurrentSurfaceTexture::Occluded | wgpu::CurrentSurfaceTexture::Timeout => {
+        if self.size.width == 0 || self.size.height == 0 {
+            return Ok(());
+        }
+
+        let (output, is_suboptimal) = match self.surface.get_current_texture() {
+            wgpu::CurrentSurfaceTexture::Success(texture) => (texture, false),
+            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => (texture, true),
+            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
                 return Ok(());
             }
             wgpu::CurrentSurfaceTexture::Outdated => {
@@ -91,15 +114,13 @@ impl RenderContext {
                 return Ok(());
             }
             wgpu::CurrentSurfaceTexture::Lost => {
-                self.surface = self
-                    .instance
-                    .create_surface(Arc::clone(&self.window))
-                    .map_err(|e| format!("Failed to recreate lost surface: {e}"))?;
-                self.surface.configure(&self.device, &self.config);
+                log::warn!("Swapchain surface lost; recreating surface...");
+                self.recreate_surface()?;
                 return Ok(());
             }
             wgpu::CurrentSurfaceTexture::Validation => {
-                return Err("Validation error while acquiring surface texture".to_string());
+                log::error!("Surface texture acquisition raised a wgpu validation error");
+                return Ok(());
             }
         };
 
@@ -112,14 +133,13 @@ impl RenderContext {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Clear Encoder"),
             });
-
         {
             let _render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Clear Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
                     view: &view,
-                    depth_slice: None,
                     resolve_target: None,
+                    depth_slice: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(color),
                         store: wgpu::StoreOp::Store,
@@ -133,8 +153,12 @@ impl RenderContext {
         }
 
         self.queue.submit(std::iter::once(encoder.finish()));
-        self.window.pre_present_notify();
         self.queue.present(output);
+
+        if is_suboptimal {
+            self.surface.configure(&self.device, &self.config);
+        }
+
         Ok(())
     }
 }

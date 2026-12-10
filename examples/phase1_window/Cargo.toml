@@ -1,0 +1,10 @@
+[package]
+name = "phase1_window"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+strata_app = { path = "../../crates/strata_app" }
+strata_core = { path = "../../crates/strata_core" }
+env_logger = { workspace = true }
+log = { workspace = true }

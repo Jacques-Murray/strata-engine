@@ -1,0 +1,40 @@
+# Rust build output
+/target/
+**/*.rs.bk
+*.pdb
+
+# Cargo.lock is committed: this workspace builds an executable (examples/phase1_window)
+
+# Profiling / debugging
+perf.data*
+flamegraph.svg
+*.profraw
+*.profdata
+rr-trace/
+
+# GPU capture tools (RenderDoc, PIX)
+*.rdc
+*.wpix
+
+# Editor / IDE
+.vscode/*
+!.vscode/settings.json
+!.vscode/tasks.json
+!.vscode/launch.json
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Environment / secrets
+.env
+.env.*
+!.env.example
+
+# Claude Code local settings
+.claude/settings.local.json

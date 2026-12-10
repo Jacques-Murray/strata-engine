@@ -1,0 +1,16 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/strata_core",
+    "crates/strata_render",
+    "crates/strata_app",
+    "examples/phase1_window",
+]
+
+[workspace.dependencies]
+winit = "0.30.13"
+wgpu = "31.0.1"
+pollster = "1.0.3"
+glam = "0.34.3"
+log = "0.4.35"
+env_logger = "0.11.13"

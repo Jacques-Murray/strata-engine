@@ -9,8 +9,8 @@
         "XDG_RUNTIME_DIR": "/mnt/wslg/runtime-dir"
     },
     "mounts": [
-        "source=/run/desktop/mnt/host/wslg/.X11-unix,target=/tmp/.X11-unix,type=bind",
-        "source=/run/desktop/mnt/host/wslg,target=/mnt/wslg,type=bind"
+        "source=/mnt/wslg/.X11-unix,target=/tmp/.X11-unix,type=bind",
+        "source=/mnt/wslg,target=/mnt/wslg,type=bind"
     ],
     "customizations": {
         "vscode": {

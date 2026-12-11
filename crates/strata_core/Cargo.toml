@@ -7,7 +7,6 @@ authors.workspace = true
 description = "Headless core of Strata Engine: clock, fixed-timestep accumulator, GameLogic trait, math re-exports."
 license.workspace = true
 repository.workspace = true
-homepage.workspace = true
 keywords.workspace = true
 categories.workspace = true
 

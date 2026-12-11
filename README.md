@@ -17,7 +17,7 @@
 Strata is a Cargo workspace of small, decoupled crates. Each subsystem (core loop, rendering, input, ECS, physics, audio, assets, editor) lives in its own crate with an explicit dependency graph defined in the specification. The engine is built in **phases**, and each phase ships a runnable example binary that demonstrates and verifies what it added.
 
 > [!WARNING]
-> Strata is in **early development** (Phase 3 of 6). APIs change without notice and nothing is published to crates.io yet. Use it to learn or experiment, or contribute to it. It is not ready for production games.
+> Strata is in **early development** (Phase 4 of 6). APIs change without notice and nothing is published to crates.io yet. Use it to learn or experiment, or contribute to it. It is not ready for production games.
 
 ## Table of contents
 
@@ -46,9 +46,11 @@ Strata is a Cargo workspace of small, decoupled crates. Each subsystem (core loo
 - **Sparse-set ECS.** `strata_ecs` stores components in sparse sets with generational entity ids. Systems are plain functions whose parameters (`Query`, `Res`, `ResMut`, `Commands`) are checked for aliasing when the system is registered. They run in a fixed stage order (`Startup`, `First`, `FixedUpdate`, `Update`, `Render`, `Last`), and iteration follows storage order, so a simulation replays identically.
 - **Keyboard, mouse and gamepad input.** `strata_input` tracks pressed, just-pressed and just-released state for each device. `JustPressed` fires exactly once in fixed-tick code even when a frame runs several ticks or none. Gamepads come through `gilrs`, with a configurable radial dead zone. `ActionMap` binds named actions and axes to any mix of keys, mouse buttons, gamepad buttons and sticks.
 - **No `unsafe`.** Every crate is `#![forbid(unsafe_code)]`, the ECS included: its storage uses `RefCell` and `Any` downcasts rather than raw pointers.
-- **Headless core.** `strata_core`, `strata_ecs` and `strata_input` have no dependency on `winit` or `wgpu`, so their tests run without a GPU or a display server.
+- **Deterministic 2D physics.** `strata_physics` simulates dynamic, kinematic and static bodies with box and circle colliders: a sweep-and-prune broad phase, sequential impulses with friction and restitution, and speculative contacts so fast bodies stop at surfaces instead of sinking in. Collisions arrive as `Started`/`Persisting`/`Ended` events, and `raycast` finds the closest hit. A replay test runs the same input at 30, 60 and 144 FPS and checks that the state after 900 ticks is bit-identical.
+- **Sound effects, music and positional audio.** `strata_audio` plays any number of sound effects plus looping background music through [`kira`](https://crates.io/crates/kira), with volume, pitch and panning. `AudioListener` and `AudioEmitter` components attenuate and pan sounds by world position. Without an output device it falls back to a silent backend and keeps running.
+- **Headless core.** `strata_core`, `strata_ecs`, `strata_input` and `strata_physics` have no dependency on `winit` or `wgpu`, so their tests run without a GPU or a display server.
 
-**Planned** (see [Roadmap](#roadmap)): 2D rigid-body physics, positional audio, an async asset server with hot-reload, `.ron` scene serialisation, an `egui` editor overlay, and 3D rendering with glTF and PBR.
+**Planned** (see [Roadmap](#roadmap)): an async asset server with hot-reload, `.ron` scene serialisation, an `egui` editor overlay, and 3D rendering with glTF and PBR.
 
 ## Roadmap
 
@@ -59,8 +61,8 @@ The full specification, including every functional and non-functional requiremen
 | 1 | Core loop, windowing, GPU surface | `strata_core`, `strata_render`, `strata_app` | `phase1_window` | ✅ Done |
 | 2 | 2D rendering pipeline (textures, camera, batching) | `strata_render` | `phase2_sprites` | ✅ Done |
 | 3 | Entity Component System and input | `strata_ecs`, `strata_input` | `phase3_ecs_input` | ✅ Done |
-| 4 | 2D physics and positional audio | `strata_physics`, `strata_audio` | `phase4_physics_audio` | 🔜 Next |
-| 5 | Assets, scene serialisation, editor UI | `strata_assets`, `strata_editor` | `phase5_editor` | Planned |
+| 4 | 2D physics and positional audio | `strata_physics`, `strata_audio` | `phase4_physics_audio` | ✅ Done |
+| 5 | Assets, scene serialisation, editor UI | `strata_assets`, `strata_editor` | `phase5_editor` | 🔜 Next |
 | 6 | 3D rendering (perspective, depth, glTF, PBR) | `strata_render` (3D) | `phase6_3d_scene` | Planned |
 
 A phase is complete only when its acceptance criteria ([SRS §6](docs/SRS.md#6-verification--acceptance-criteria)) pass.
@@ -87,7 +89,7 @@ sudo apt-get install -y \
   libasound2-dev libudev-dev pkg-config cmake
 ```
 
-`libudev-dev` is needed for gamepad support (`gilrs`). `libasound2-dev` is not required until audio lands in Phase 4; installing it now saves a step later.
+`libudev-dev` is needed for gamepad support (`gilrs`) and `libasound2-dev` for audio output (`kira` through `cpal`).
 
 </details>
 
@@ -146,6 +148,10 @@ cargo run -p phase2_sprites --release
 
 # Phase 3: an ECS-driven scene. Steer a ship, fire orbs, plug in a gamepad for a second ship.
 cargo run -p phase3_ecs_input --release
+
+# Phase 4: bouncing balls and crates with impact sounds panned around the player.
+cargo run -p phase4_physics_audio --release
+cargo run -p phase4_physics_audio --release -- --null-audio   # force silence
 ```
 
 Phase 3 controls:
@@ -159,6 +165,19 @@ Phase 3 controls:
 | Gamepad left stick | Move that gamepad's ship (one ship per connected pad) |
 | Gamepad South button or right trigger | Fire |
 | <kbd>Esc</kbd> | Quit |
+
+Phase 4 controls:
+
+| Input | Action |
+| :--- | :--- |
+| <kbd>A</kbd>/<kbd>D</kbd> or left/right arrows | Run |
+| <kbd>Space</kbd>, <kbd>W</kbd> or up arrow | Jump (when a downward raycast finds ground) |
+| Left / right click | Drop a ball / a crate at the cursor |
+| <kbd>M</kbd> | Toggle the music |
+| Gamepad left stick or D-pad, South button | Run, jump |
+| <kbd>Esc</kbd> | Quit |
+
+Impacts are louder the harder they hit, and they are panned and attenuated relative to the player, who carries the `AudioListener`. The glowing orb hums through a looping `AudioEmitter`: walk past it to hear it move from one ear to the other.
 
 Logging uses [`env_logger`](https://docs.rs/env_logger) with `info` as the default level. Adjust it with `RUST_LOG`:
 
@@ -293,6 +312,44 @@ strata_app = { git = "https://github.com/Jacques-Murray/strata-engine", features
 
 A system whose parameters would alias (for example two `Query<&mut Position>`) is rejected by `add_system` with an error, never at run time. [`examples/phase3_ecs_input`](examples/phase3_ecs_input/src/main.rs) is a complete game written this way.
 
+### Physics and audio
+
+Enable the `physics` and `audio` features, then add the subsystems to an `EcsApp`:
+
+```rust
+use strata_app::ecs::EcsApp;
+use strata_app::strata_audio::{AudioEngine, AudioListener, PlaySettings, SoundId};
+use strata_app::strata_ecs::{Events, Res, ResMut, Stage, SystemError};
+use strata_app::strata_physics::{Collider, CollisionEvent, CollisionPhase, RigidBody};
+use strata_core::Transform2D;
+
+struct Bonk(SoundId);
+
+/// Update: a sound for every new contact, panned from where it happened.
+fn bonk(hits: Res<Events<CollisionEvent>>, sound: Res<Bonk>, mut audio: ResMut<AudioEngine>) {
+    for hit in hits.this_frame().filter(|h| h.phase == CollisionPhase::Started) {
+        let volume = (hit.impulse / 500.0).min(1.0);
+        audio.play_sfx_at(sound.0, hit.point.extend(0.0), PlaySettings::default().volume(volume));
+    }
+}
+
+fn setup(app: &mut EcsApp, bonk_sound: SoundId) -> Result<(), SystemError> {
+    app.add_physics()?; // physics_step in FixedUpdate, gravity, CollisionEvent buffer
+    app.add_audio()?; // AudioEngine (or the null backend) + positional update in Last
+    app.add_system(Stage::Update, bonk)?;
+    app.world_mut().insert_resource(Bonk(bonk_sound));
+    app.world_mut().spawn((
+        Transform2D::from_xy(0.0, 200.0),
+        RigidBody::dynamic(1.0),
+        Collider::circle(12.0).with_restitution(0.7),
+        AudioListener,
+    ));
+    Ok(())
+}
+```
+
+Systems registered in `FixedUpdate` before `add_physics` run before each step (set velocities there), and those registered after it see the step's results. `Events::this_tick` gives fixed-tick systems only the current tick's events, so they stay deterministic. `Events::this_frame` gives frame systems everything sent during the frame, so a frame that ran several ticks misses nothing. `EcsApp::update(frame_delta)` runs a frame without a window, for tests and replays.
+
 ### Frame lifecycle
 
 ```text
@@ -320,15 +377,18 @@ strata-engine/
 │   ├── strata_core/        Clock, FixedTimestep, GameLogic trait, math re-exports (no GPU)
 │   ├── strata_ecs/         Entities, sparse-set storage, queries, systems, schedule (no GPU)
 │   ├── strata_input/       Keyboard, mouse and gamepad state, action maps (no GPU)
+│   ├── strata_physics/     Rigid bodies, colliders, contacts, raycasts (no GPU)
+│   ├── strata_audio/       kira-backed sound effects, music, positional audio, null backend
 │   ├── strata_render/      wgpu context, swapchain, WGSL shaders, Camera2D, textures, batching
-│   └── strata_app/         winit runner, Renderer2D frontend, EcsApp + gilrs (feature `ecs`)
+│   └── strata_app/         winit runner, Renderer2D, EcsApp + gilrs (features `ecs`, `physics`, `audio`)
 └── examples/
     ├── phase1_window/
     ├── phase2_sprites/
-    └── phase3_ecs_input/
+    ├── phase3_ecs_input/
+    └── phase4_physics_audio/
 ```
 
-Later phases add `strata_physics`, `strata_audio`, `strata_assets` and `strata_editor` ([SRS §2.2](docs/SRS.md#22-architectural-design--crate-topology)).
+Later phases add `strata_assets` and `strata_editor` ([SRS §2.2](docs/SRS.md#22-architectural-design--crate-topology)).
 
 ### Crate responsibilities
 
@@ -337,8 +397,10 @@ Later phases add `strata_physics`, `strata_audio`, `strata_assets` and `strata_e
 | [`strata_core`](crates/strata_core) | Platform-agnostic timing and the game lifecycle contract. Depends only on `glam`. | `Clock`, `FixedTimestep`, `GameLogic<R>`, `math::*` |
 | [`strata_ecs`](crates/strata_ecs) | Entity allocation, component and resource storage, queries, systems and the stage schedule. Depends on nothing. | `World`, `Entity`, `Query`, `Res`, `ResMut`, `Commands`, `Schedule`, `Stage` |
 | [`strata_input`](crates/strata_input) | Device-agnostic input state with per-phase transitions, and action maps. | `InputState`, `ActionMap`, `KeyCode`, `MouseButton`, `GamepadButton` |
+| [`strata_physics`](crates/strata_physics) | Deterministic 2D rigid-body simulation run as an ECS system. | `RigidBody`, `Collider`, `PhysicsWorld`, `CollisionEvent`, `RayHit` |
+| [`strata_audio`](crates/strata_audio) | Sound playback and spatialization over `kira`, with a null backend. | `AudioEngine`, `AudioEmitter`, `AudioListener`, `PlaySettings` |
 | [`strata_render`](crates/strata_render) | GPU device and surface lifetime, the sprite pipeline and WGSL shaders. | `RenderContext`, `Camera2D`, `SpriteBatcher`, `Sprite`, `Texture2D` |
-| [`strata_app`](crates/strata_app) | OS event loop, wiring of the fixed timestep, and the renderer frontend handed to games. With the `ecs` feature, translates OS and `gilrs` events into `InputState` and drives the ECS schedule. | `EngineApp`, `EngineConfig`, `Renderer2D`, `EcsApp` |
+| [`strata_app`](crates/strata_app) | OS event loop, wiring of the fixed timestep, and the renderer frontend handed to games. With the `ecs` feature, translates OS and `gilrs` events into `InputState` and drives the ECS schedule; `physics` and `audio` plug in Phase 4. | `EngineApp`, `EngineConfig`, `Renderer2D`, `EcsApp` |
 
 ### Dependency graph
 
@@ -348,16 +410,20 @@ Crates may depend only along the edges listed in [SRS §2.2.1](docs/SRS.md#221-d
 strata_core    → glam, log                         (no winit, no wgpu)
 strata_ecs     → (std only)                        (no winit, no wgpu)
 strata_input   → strata_core                       (no winit, no wgpu)
+strata_physics → strata_core, strata_ecs           (no winit, no wgpu)
+strata_audio   → strata_core, strata_ecs (+ kira)
 strata_render  → strata_core (+ wgpu, winit, image, bytemuck, pollster)
 strata_app     → strata_core, strata_render (+ winit, wgpu, pollster)
                  + strata_ecs, strata_input, gilrs  (feature `ecs`)
+                 + strata_physics                   (feature `physics`)
+                 + strata_audio                     (feature `audio`)
 ```
 
 `GameLogic<R>` is generic over the renderer frontend `R`, which keeps `strata_core` free of graphics types: `strata_app` supplies `Renderer2D` as `R`.
 
 ## Design principles
 
-- **Separation of concerns.** The headless crates (`strata_core`, `strata_ecs`, `strata_input`, and later `strata_physics`) never depend on `winit` or `wgpu`, so `cargo test` runs on a machine with no GPU.
+- **Separation of concerns.** The headless crates (`strata_core`, `strata_ecs`, `strata_input` and `strata_physics`) never depend on `winit` or `wgpu`, so `cargo test` runs on a machine with no GPU.
 - **Memory safety.** `unsafe` is forbidden workspace-wide, `strata_ecs` included. The SRS allows an exception there for type-erased storage, which would require `// SAFETY:` comments, tests and a passing `cargo miri test`; the current ECS does not need it.
 - **Determinism.** Gameplay runs in fixed ticks with a deterministic system order, storage-order iteration (never `HashMap` order) and a seeded RNG. The guarantee covers the same binary on the same machine; cross-platform bit-exactness is not a goal.
 - **No allocations in steady state.** Render loops reuse pre-allocated buffers (`Vec::clear`) and sort in place.
@@ -385,6 +451,7 @@ Clippy runs with `all` and `pedantic` enabled at the workspace level. CI also ru
 | `bytemuck` | 1.25 | `derive` feature |
 | `image` | 0.25 | `png` + `jpeg` features only |
 | `gilrs` | 0.11 | Gamepads; optional, behind `strata_app`'s `ecs` feature |
+| `kira` | 0.12 | Audio; `cpal` backend, WAV (PCM) and Ogg Vorbis decoding only |
 
 The full table, including dependencies planned for later phases, is in [SRS §1.4.1](docs/SRS.md#141-package-versions). `Cargo.lock` is committed.
 

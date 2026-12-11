@@ -17,11 +17,11 @@ env:
   CARGO_TERM_COLOR: always
   # Keep in sync with `rust-version` in the workspace Cargo.toml.
   MSRV: "1.87"
-  # Windowing headers used by winit, and libudev used by gilrs, on Linux
-  # (see .devcontainer/Dockerfile).
+  # Windowing headers used by winit, libudev used by gilrs, and ALSA used by kira's cpal
+  # backend, on Linux (see .devcontainer/Dockerfile).
   LINUX_DEPS: >-
     pkg-config libx11-dev libxcursor-dev libxrandr-dev libxi-dev
-    libwayland-dev libxkbcommon-dev libudev-dev
+    libwayland-dev libxkbcommon-dev libudev-dev libasound2-dev
 
 jobs:
   fmt:
@@ -95,7 +95,7 @@ jobs:
       # a display server.
       - name: Check dependency graph
         run: |
-          for crate in strata_core strata_ecs strata_input; do
+          for crate in strata_core strata_ecs strata_input strata_physics; do
             if cargo tree -p "$crate" --locked -e normal,build --prefix none | grep -E '^(winit|wgpu)'; then
               echo "::error::$crate depends on winit/wgpu, which SRS §2.2.1 forbids"
               exit 1

@@ -11,6 +11,7 @@ members = [
     "examples/phase1_window",
     "examples/phase2_sprites",
     "examples/phase3_ecs_input",
+    "examples/phase4_physics_audio",
 ]
 
 [workspace.package]

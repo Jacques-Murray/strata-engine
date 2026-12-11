@@ -1,0 +1,17 @@
+[package]
+name = "strata_input"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Input state and action mapping for Strata Engine: keyboard, mouse and gamepad, with no windowing dependency."
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+strata_core = { workspace = true }
+
+[lints]
+workspace = true

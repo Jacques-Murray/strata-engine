@@ -1,0 +1,20 @@
+[package]
+name = "phase3_ecs_input"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+strata_app = { workspace = true, features = ["ecs"] }
+strata_core = { workspace = true }
+strata_ecs = { workspace = true }
+strata_input = { workspace = true }
+env_logger = { workspace = true }
+log = { workspace = true }
+
+[lints]
+workspace = true

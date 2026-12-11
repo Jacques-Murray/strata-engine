@@ -15,6 +15,7 @@
 | 1.0 | 2026-12-09 | Initial baseline. |
 | 1.1 | 2026-12-10 | Resolved contradictions (unsafe policy vs. ECS, determinism, depth/stencil, Z-sort vs. batching, allocation budget vs. egui); aligned FR-1.5 / NFR-5.4 with the current wgpu surface API; added gamepad, audio backend, reflection/type registry, crate dependency graph, and web-target scope; pinned edition. |
 | 1.2 | 2026-12-11 | Verified against the pinned crates: MSRV raised to 1.87 (required by `wgpu` 31); FR-2.2 / FR-6.1 updated to the `glam` 0.34 `camera` projection API; FR-1.3 updated for the renderer-generic `GameLogic`; FR-2.4 / FR-2.5 clarified (static index buffer, deterministic sort with submission-order tie-break); §2.2.1 dependency graph aligned with the windowing/image needs of `strata_render` and `strata_app`; added §1.4.1 package version table (checked against Context7); document formatting repaired. |
+| 1.3 | 2026-12-11 | Phase 3: locked `gilrs` at 0.11.2 in §1.4.1. |
 
 ---
 
@@ -80,7 +81,7 @@ Versions below were checked on 2026-12-11 against the [Context7](https://context
 | `pollster` | Phase 1 | 1.0.3 | not versioned | |
 | `log` | Phase 1 | 0.4.35 | 0.4.35 | |
 | `env_logger` | Phase 1 | 0.11.13 | 0.11.12 | Context7 lags. |
-| `gilrs` | Phase 3 | — | not versioned | Pick the release compatible with the `winit` in use at Phase 3. |
+| `gilrs` | Phase 3 | 0.11.2 | not versioned | Independent of `winit`; MSRV 1.84. Optional dependency of `strata_app` behind the `ecs` feature. Linux needs `libudev`. |
 | `kira` | Phase 4 | — | 0.12.6 | Preferred audio backend. |
 | `rodio` | Phase 4 | — | 0.23.0 | Alternative audio backend. |
 | `cpal` | Phase 4 | — | 0.18.2 | Only if `rodio` is chosen (transitive). |

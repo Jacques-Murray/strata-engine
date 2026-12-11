@@ -32,10 +32,7 @@
                 "rust-lang.rust-analyzer",
                 "tamasfe.even-better-toml",
                 "fill-labs.dependi",
-                "wgsl-analyzer.wgsl-analyzer",
-                "anthropic.claude-code",
-                "openai.chatgpt",
-                "google.google-antigravity"
+                "wgsl-analyzer.wgsl-analyzer"
             ],
             "settings": {
                 "editor.formatOnSave": true

@@ -1,9 +1,10 @@
 //! Rigid bodies (FR-4.1).
 
 use strata_core::math::Vec2;
+use strata_ecs::{Reflect, ReflectError, Value, field};
 
 /// How a body takes part in the simulation.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Reflect)]
 pub enum BodyType {
     /// Moved by gravity, acceleration and collisions.
     Dynamic,
@@ -151,6 +152,37 @@ impl RigidBody {
     /// Changes the velocity of a dynamic body by `impulse / mass`. No effect on other bodies.
     pub fn apply_impulse(&mut self, impulse: Vec2) {
         self.velocity += impulse * self.inv_mass;
+    }
+}
+
+/// Reflected by hand: the mass is stored only for dynamic bodies (as `mass: Some(m)`), and
+/// rebuilding goes through the constructors so `inv_mass` stays consistent.
+impl Reflect for RigidBody {
+    fn to_value(&self) -> Value {
+        let mass = (self.body_type == BodyType::Dynamic).then_some(self.mass);
+        Value::Map(vec![
+            ("body_type".into(), self.body_type.to_value()),
+            ("velocity".into(), self.velocity.to_value()),
+            ("acceleration".into(), self.acceleration.to_value()),
+            ("gravity_scale".into(), self.gravity_scale.to_value()),
+            ("linear_damping".into(), self.linear_damping.to_value()),
+            ("mass".into(), mass.to_value()),
+        ])
+    }
+
+    fn from_value(value: &Value) -> Result<Self, ReflectError> {
+        let body_type: BodyType = field(value, "body_type")?;
+        let mass: Option<f32> = field(value, "mass")?;
+        let mut body = match body_type {
+            BodyType::Dynamic => Self::dynamic(mass.unwrap_or(1.0)),
+            BodyType::Kinematic => Self::kinematic(),
+            BodyType::Static => Self::fixed(),
+        };
+        body.velocity = field(value, "velocity")?;
+        body.acceleration = field(value, "acceleration")?;
+        body.gravity_scale = field(value, "gravity_scale")?;
+        body.linear_damping = field(value, "linear_damping")?;
+        Ok(body)
     }
 }
 

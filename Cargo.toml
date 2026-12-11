@@ -22,6 +22,9 @@ categories = ["game-engines", "rendering"]
 
 [workspace.dependencies]
 strata_core = { path = "crates/strata_core" }
+strata_ecs = { path = "crates/strata_ecs" }
+strata_input = { path = "crates/strata_input" }
+strata_render = { path = "crates/strata_render" }
 winit = "0.30"
 wgpu = "31.0"
 pollster = "1.0"
@@ -33,6 +36,7 @@ image = { version = "0.25", default-features = false, features = [
 ] }
 log = "0.4"
 env_logger = "0.11"
+gilrs = "0.11"
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

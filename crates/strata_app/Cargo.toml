@@ -11,12 +11,20 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-strata_core = { path = "../strata_core" }
-strata_render = { path = "../strata_render" }
+strata_core = { workspace = true }
+strata_render = { workspace = true }
+strata_input = { workspace = true, optional = true }
+strata_ecs = { workspace = true, optional = true }
 winit = { workspace = true }
 wgpu = { workspace = true }
 pollster = { workspace = true }
 log = { workspace = true }
+gilrs = { workspace = true, optional = true }
+
+[features]
+default = []
+## ECS runner (`EcsApp`) with keyboard, mouse and gamepad input.
+ecs = ["dep:strata_ecs", "dep:strata_input", "dep:gilrs"]
 
 [lints]
 workspace = true

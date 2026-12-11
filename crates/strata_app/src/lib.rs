@@ -1,23 +1,39 @@
 #![forbid(unsafe_code)]
+//! Application runners for Strata Engine.
+//!
+//! - [`EngineApp`] drives a single [`GameLogic`] implementation (Phases 1–2).
+//! - [`ecs::EcsApp`] (Cargo feature `ecs`) drives an ECS [`World`](strata_ecs::World) and
+//!   [`Schedule`](strata_ecs::Schedule), with keyboard, mouse and gamepad input (Phase 3).
+//!
+//! Both own the OS event loop, the window, the GPU context and the fixed timestep. Platform
+//! input from `winit` and `gilrs` is translated into `strata_input` types here, so game code
+//! never depends on the windowing layer.
 
-use std::sync::Arc;
-use strata_core::{Clock, FixedTimestep, GameLogic, TimestepError};
-use strata_render::{Camera2D, RenderContext, SamplerFilter, Sprite, SpriteBatcher, TextureId};
+#[cfg(feature = "ecs")]
+pub mod ecs;
+#[cfg(feature = "ecs")]
+mod platform;
+mod runtime;
+
+use runtime::Runtime;
+use strata_core::{GameLogic, TimestepError};
+use strata_render::{Camera2D, RenderContext, SamplerFilter, Sprite, TextureId};
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop},
-    window::{Window, WindowId},
+    window::WindowId,
 };
 
-/// Re-export of the render crate so games need not depend on it directly.
+/// Re-exports so games need not depend on these crates directly.
+#[cfg(feature = "ecs")]
+pub use strata_ecs;
+#[cfg(feature = "ecs")]
+pub use strata_input;
 pub use strata_render;
 
-/// Initial sprite queue capacity; matches the renderer's default batch size.
-const INITIAL_SPRITE_CAPACITY: usize = 10_000;
-
-/// Renderer frontend handed to [`GameLogic`] hooks: texture creation, camera control,
-/// and sprite submission, without exposing raw `wgpu` objects.
+/// Renderer frontend handed to game code: texture creation, camera control, and sprite
+/// submission, without exposing raw `wgpu` objects.
 pub struct Renderer2D<'a> {
     context: &'a mut RenderContext,
     camera: &'a mut Camera2D,
@@ -86,16 +102,10 @@ impl Default for EngineConfig {
     }
 }
 
-/// Core engine runner managing the OS event loop, fixed timestep, and 2D render context.
+/// Runs a single [`GameLogic`] implementation: OS event loop, fixed timestep and 2D renderer.
 pub struct EngineApp<G: for<'a> GameLogic<Renderer2D<'a>>> {
-    config: EngineConfig,
+    runtime: Runtime,
     game: G,
-    clock: Clock,
-    timestep: FixedTimestep,
-    window: Option<Arc<Window>>,
-    renderer: Option<RenderContext>,
-    camera: Camera2D,
-    queued_sprites: Vec<Sprite>,
 }
 
 impl<G: for<'a> GameLogic<Renderer2D<'a>>> EngineApp<G> {
@@ -104,17 +114,9 @@ impl<G: for<'a> GameLogic<Renderer2D<'a>>> EngineApp<G> {
     /// # Errors
     /// Returns [`TimestepError`] if `config.fixed_tick_hz` is invalid.
     pub fn new(config: EngineConfig, game: G) -> Result<Self, TimestepError> {
-        let timestep = FixedTimestep::from_hz(config.fixed_tick_hz)?;
         Ok(Self {
-            config,
+            runtime: Runtime::new(config)?,
             game,
-            clock: Clock::default(),
-            timestep,
-            window: None,
-            renderer: None,
-            // Real dimensions are applied in `resumed` once the window exists.
-            camera: Camera2D::new(1, 1),
-            queued_sprites: Vec::with_capacity(INITIAL_SPRITE_CAPACITY),
         })
     }
 
@@ -130,84 +132,47 @@ impl<G: for<'a> GameLogic<Renderer2D<'a>>> EngineApp<G> {
     }
 
     fn redraw(&mut self) {
-        let frame_dt = self.clock.tick();
+        let frame_dt = self.runtime.clock.tick();
 
         let game = &mut self.game;
-        let alpha = self.timestep.accumulate_and_step(frame_dt, |fixed_dt| {
-            game.on_fixed_update(fixed_dt);
-        });
+        let alpha = self
+            .runtime
+            .timestep
+            .accumulate_and_step(frame_dt, |fixed_dt| game.on_fixed_update(fixed_dt));
 
         self.game.on_update(frame_dt);
 
-        let Some(renderer) = self.renderer.as_mut() else {
+        // Retains capacity across frames (NFR-5.3).
+        self.runtime.queued_sprites.clear();
+        let Some(mut renderer) = self.runtime.renderer() else {
             return;
         };
-
-        // Retains capacity across frames (NFR-5.3).
-        self.queued_sprites.clear();
-        self.game.on_render(
-            &mut Renderer2D {
-                context: renderer,
-                camera: &mut self.camera,
-                queued_sprites: &mut self.queued_sprites,
-            },
-            alpha,
-        );
-
-        let [r, g, b, a] = self.game.clear_color();
-        let sprites = &self.queued_sprites;
-        let result = renderer.render_frame(
-            wgpu::Color { r, g, b, a },
-            &self.camera,
-            |batcher: &mut SpriteBatcher| {
-                for sprite in sprites {
-                    batcher.draw(*sprite);
-                }
-            },
-        );
-        if let Err(e) = result {
-            log::error!("Render error: {e}");
-        }
+        self.game.on_render(&mut renderer, alpha);
+        self.runtime.render(self.game.clear_color());
     }
 }
 
 impl<G: for<'a> GameLogic<Renderer2D<'a>>> ApplicationHandler for EngineApp<G> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        if self.window.is_some() {
-            return;
+        match self.runtime.ensure_window(event_loop) {
+            Ok(true) => {
+                if let Some(mut renderer) = self.runtime.renderer() {
+                    self.game.on_init(&mut renderer);
+                }
+            }
+            Ok(false) => {}
+            Err(e) => {
+                log::error!("{e}");
+                event_loop.exit();
+            }
         }
-
-        let attrs = Window::default_attributes().with_title(&self.config.title);
-        let window = Arc::new(
-            event_loop
-                .create_window(attrs)
-                .expect("Window creation failed"),
-        );
-        let mut renderer = pollster::block_on(RenderContext::new(Arc::clone(&window)))
-            .expect("Renderer initialization failed");
-
-        let size = renderer.surface_size();
-        self.camera.resize(size.width, size.height);
-
-        self.game.on_init(&mut Renderer2D {
-            context: &mut renderer,
-            camera: &mut self.camera,
-            queued_sprites: &mut self.queued_sprites,
-        });
-
-        self.window = Some(window);
-        self.renderer = Some(renderer);
-        self.clock = Clock::default();
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
             WindowEvent::Resized(new_size) => {
-                self.camera.resize(new_size.width, new_size.height);
-                if let Some(renderer) = self.renderer.as_mut() {
-                    renderer.resize(new_size);
-                }
+                self.runtime.resize(new_size);
                 self.game.on_resize(new_size.width, new_size.height);
             }
             WindowEvent::RedrawRequested => self.redraw(),
@@ -216,8 +181,6 @@ impl<G: for<'a> GameLogic<Renderer2D<'a>>> ApplicationHandler for EngineApp<G> {
     }
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
-        if let Some(window) = self.window.as_ref() {
-            window.request_redraw();
-        }
+        self.runtime.request_redraw();
     }
 }

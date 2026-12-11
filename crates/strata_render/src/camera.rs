@@ -44,7 +44,7 @@ impl Camera2D {
         self.viewport_height = dim_to_f32(height);
     }
 
-    /// Computes the combined View-Projection matrix (`0..1` dpeth range).
+    /// Computes the combined View-Projection matrix (`0..1` depth range).
     #[must_use]
     pub fn view_projection_matrix(&self) -> Mat4 {
         let safe_zoom = self.zoom.max(0.001);
@@ -62,6 +62,25 @@ impl Camera2D {
         let view = rotation * translation;
 
         proj * view
+    }
+
+    /// Viewport size in physical pixels.
+    #[must_use]
+    pub const fn viewport_size(&self) -> Vec2 {
+        Vec2::new(self.viewport_width, self.viewport_height)
+    }
+
+    /// Converts a window position in physical pixels (origin top-left, +Y down), such as the
+    /// cursor position, into world coordinates.
+    #[must_use]
+    pub fn screen_to_world(&self, screen: Vec2) -> Vec2 {
+        let ndc = Vec3::new(
+            2.0 * screen.x / self.viewport_width - 1.0,
+            1.0 - 2.0 * screen.y / self.viewport_height,
+            0.0,
+        );
+        let world = self.view_projection_matrix().inverse().project_point3(ndc);
+        Vec2::new(world.x, world.y)
     }
 
     /// Converts the camera matrix into a GPU-ready [`CameraUniform`].
@@ -130,5 +149,47 @@ impl CameraGpu {
     #[must_use]
     pub const fn bind_group(&self) -> &wgpu::BindGroup {
         &self.bind_group
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn approx(a: Vec2, b: Vec2) -> bool {
+        (a - b).length() < 1e-3
+    }
+
+    #[test]
+    fn screen_to_world_inverts_the_camera_transform() {
+        let mut camera = Camera2D::new(800, 600);
+        assert_eq!(camera.viewport_size(), Vec2::new(800.0, 600.0));
+        // Centre pixel maps to the camera position; edges are half a viewport away.
+        assert!(approx(
+            camera.screen_to_world(Vec2::new(400.0, 300.0)),
+            Vec2::ZERO
+        ));
+        assert!(approx(
+            camera.screen_to_world(Vec2::new(800.0, 0.0)),
+            Vec2::new(400.0, 300.0)
+        ));
+
+        camera.position = Vec2::new(100.0, 50.0);
+        camera.zoom = 2.0;
+        assert!(approx(
+            camera.screen_to_world(Vec2::new(400.0, 300.0)),
+            Vec2::new(100.0, 50.0)
+        ));
+        assert!(approx(
+            camera.screen_to_world(Vec2::new(800.0, 300.0)),
+            Vec2::new(300.0, 50.0)
+        ));
+
+        camera.rotation = std::f32::consts::FRAC_PI_2;
+        // Screen-right is world-up when the camera is rotated a quarter turn.
+        assert!(approx(
+            camera.screen_to_world(Vec2::new(800.0, 300.0)),
+            Vec2::new(100.0, 250.0)
+        ));
     }
 }

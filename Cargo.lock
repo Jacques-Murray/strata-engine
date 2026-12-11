@@ -2347,6 +2347,7 @@ dependencies = [
  "gilrs",
  "log",
  "pollster",
+ "strata_assets",
  "strata_audio",
  "strata_core",
  "strata_ecs",

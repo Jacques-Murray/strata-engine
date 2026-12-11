@@ -23,7 +23,10 @@
 //!
 //! With the `physics` feature, [`EcsApp::add_physics`] adds the `strata_physics` step to
 //! `FixedUpdate`. With the `audio` feature, [`EcsApp::add_audio`] adds an
-//! [`AudioEngine`](strata_audio::AudioEngine) and runs positional audio in `Last`.
+//! [`AudioEngine`](strata_audio::AudioEngine) and runs positional audio in `Last`. With the
+//! `assets` feature, [`EcsApp::add_assets`] adds an
+//! [`AssetServer`](strata_assets::AssetServer) and a
+//! [`TypeRegistry`](strata_ecs::TypeRegistry) for scenes.
 
 use crate::platform::{Gamepads, apply_window_event};
 use crate::runtime::Runtime;
@@ -307,6 +310,38 @@ impl EcsApp {
         self.add_system(Stage::Last, strata_audio::update_audio)
     }
 
+    /// Adds asset loading: inserts an [`AssetServer`](strata_assets::AssetServer) reading
+    /// from `root` (unless one is present), a [`TypeRegistry`](strata_ecs::TypeRegistry) with
+    /// the engine's components (unless one is present) and
+    /// [`Events<AssetEvent>`](strata_assets::AssetEvent), filled from the server in
+    /// [`Stage::First`] each frame. In debug builds the asset folder is watched and changed
+    /// files are reloaded (FR-5.2); a watcher that cannot start is logged and skipped.
+    ///
+    /// # Errors
+    /// Never fails in practice; returns the [`SystemError`] of registration for uniformity.
+    #[cfg(feature = "assets")]
+    pub fn add_assets(
+        &mut self,
+        root: impl Into<std::path::PathBuf>,
+    ) -> Result<&mut Self, SystemError> {
+        use strata_assets::{AssetEvent, AssetServer};
+        if !self.world.contains_resource::<AssetServer>() {
+            self.world.insert_resource(AssetServer::new(root));
+        }
+        if let Some(server) = self.world.resource::<AssetServer>() {
+            match server.watch_for_changes() {
+                Ok(true) => {}
+                Ok(false) => log::debug!("asset hot reload is off in this build"),
+                Err(error) => log::warn!("asset hot reload unavailable: {error}"),
+            }
+        }
+        if !self.world.contains_resource::<strata_ecs::TypeRegistry>() {
+            self.world.insert_resource(engine_type_registry());
+        }
+        self.world.add_event::<AssetEvent>();
+        self.add_system(Stage::First, forward_asset_events)
+    }
+
     /// Runs one frame of the simulation without a window or GPU: every stage but drawing.
     /// The first call runs [`Stage::Startup`] ([`EcsApp::on_init`] hooks are skipped, since
     /// they need the GPU). Input comes only from what systems or the caller put in
@@ -492,5 +527,28 @@ impl ApplicationHandler for EcsApp {
 
     fn about_to_wait(&mut self, _event_loop: &ActiveEventLoop) {
         self.runtime.request_redraw();
+    }
+}
+
+/// The registry [`EcsApp::add_assets`] inserts: the engine's reflectable components.
+#[cfg(feature = "assets")]
+#[must_use]
+pub fn engine_type_registry() -> strata_ecs::TypeRegistry {
+    #[allow(unused_mut)] // Mutated only with the `physics` feature.
+    let mut registry = strata_ecs::TypeRegistry::with_core_types();
+    #[cfg(feature = "physics")]
+    strata_physics::register_types(&mut registry)
+        .unwrap_or_else(|_| unreachable!("fresh registry"));
+    registry
+}
+
+#[cfg(feature = "assets")]
+#[allow(clippy::needless_pass_by_value)] // System parameters are taken by value.
+fn forward_asset_events(
+    server: strata_ecs::Res<strata_assets::AssetServer>,
+    mut events: strata_ecs::ResMut<strata_ecs::Events<strata_assets::AssetEvent>>,
+) {
+    for event in server.poll_events() {
+        events.send(event);
     }
 }

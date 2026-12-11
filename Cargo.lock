@@ -2285,6 +2285,19 @@ dependencies = [
 [[package]]
 name = "strata_ecs"
 version = "0.1.0"
+dependencies = [
+ "strata_core",
+ "strata_ecs_macros",
+]
+
+[[package]]
+name = "strata_ecs_macros"
+version = "0.1.0"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+]
 
 [[package]]
 name = "strata_input"

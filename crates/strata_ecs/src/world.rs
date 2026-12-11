@@ -138,6 +138,11 @@ impl World {
         self.entities.is_alive(entity)
     }
 
+    /// Every live entity, in slot (index) order, which is deterministic.
+    pub fn iter_entities(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.entities.iter()
+    }
+
     /// Number of live entities.
     #[must_use]
     pub const fn entity_count(&self) -> usize {

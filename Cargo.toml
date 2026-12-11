@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/strata_core",
     "crates/strata_ecs",
+    "crates/strata_ecs_macros",
     "crates/strata_input",
     "crates/strata_physics",
     "crates/strata_audio",
@@ -27,6 +28,7 @@ categories = ["game-engines", "rendering"]
 [workspace.dependencies]
 strata_core = { path = "crates/strata_core" }
 strata_ecs = { path = "crates/strata_ecs" }
+strata_ecs_macros = { path = "crates/strata_ecs_macros" }
 strata_input = { path = "crates/strata_input" }
 strata_physics = { path = "crates/strata_physics" }
 strata_audio = { path = "crates/strata_audio" }

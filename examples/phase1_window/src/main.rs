@@ -1,7 +1,7 @@
 #![forbid(unsafe_code)]
 
 use std::time::Duration;
-use strata_app::{EngineApp, EngineConfig};
+use strata_app::{EngineApp, EngineConfig, Renderer2D};
 use strata_core::GameLogic;
 
 struct Phase1Demo {
@@ -18,8 +18,8 @@ impl Phase1Demo {
     }
 }
 
-impl GameLogic for Phase1Demo {
-    fn on_init(&mut self) {
+impl GameLogic<Renderer2D<'_>> for Phase1Demo {
+    fn on_init(&mut self, _renderer: &mut Renderer2D<'_>) {
         log::info!("Phase 1 Demo initialized.");
     }
 

@@ -32,10 +32,14 @@ impl std::error::Error for TimestepError {}
 
 /// Trait implemented by game applications to hook into the engine lifecycle.
 ///
-/// Decoupled from OS windowing and GPY backends to enable 100% headless unit testing.
-pub trait GameLogic {
-    /// Called once when the engine finishes intializing.
-    fn on_init(&mut self) {}
+/// Generic over `R` (the renderer frontend) so games can load textures, drive the camera and
+/// submit sprites, while `strata_core` stays free of any `wgpu`/`winit` dependency.
+pub trait GameLogic<R = ()> {
+    /// Called once when the engine finishes initializing.
+    fn on_init(&mut self, _renderer: &mut R) {}
+
+    /// Called when the OS window is resized (physical pixels).
+    fn on_resize(&mut self, _width: u32, _height: u32) {}
 
     /// Called at a deterministic, fixed interval (e.g., 60 times per second).
     /// Place physics, AI, and deterministic simulation state updates here.
@@ -44,6 +48,10 @@ pub trait GameLogic {
     /// Called once per rendered frame with the variable frame delta time.
     /// Place input polling, camera smoothing, and UI state updates here.
     fn on_update(&mut self, dt: Duration);
+
+    /// Called during the render phase to submit draw commands. `alpha` is the fixed-timestep
+    /// interpolation factor in `[0.0, 1.0)`.
+    fn on_render(&mut self, _renderer: &mut R, _alpha: f64) {}
 
     /// Returns the background clear color as normalized RGBA values (`0.0..=1.0`).
     fn clear_color(&self) -> [f64; 4] {
@@ -160,7 +168,7 @@ mod tests {
         }
     }
 
-    impl GameLogic for MockGame {
+    impl GameLogic<()> for MockGame {
         fn on_fixed_update(&mut self, fixed_dt: Duration) {
             self.fixed_updates += 1;
             self.simulated_time += fixed_dt;

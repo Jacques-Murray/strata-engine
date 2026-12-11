@@ -1,0 +1,15 @@
+[package]
+name = "phase2_sprites"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[dependencies]
+strata_app = { path = "../../crates/strata_app" }
+strata_core = { path = "../../crates/strata_core" }
+env_logger = { workspace = true }
+log = { workspace = true }
+
+[lints]
+workspace = true

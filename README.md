@@ -1,0 +1,333 @@
+<div align="center">
+
+# Strata Engine
+
+**A modular, data-oriented 2D/3D game engine written in Rust, built on `wgpu`.**
+
+[![CI](https://github.com/Jacques-Murray/strata-engine/actions/workflows/ci.yml/badge.svg)](https://github.com/Jacques-Murray/strata-engine/actions/workflows/ci.yml)
+[![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
+[![Rust 1.87+](https://img.shields.io/badge/rust-1.87%2B-orange.svg)](https://www.rust-lang.org)
+[![Edition 2024](https://img.shields.io/badge/edition-2024-orange.svg)](https://doc.rust-lang.org/edition-guide/rust-2024/)
+[![Status: early development](https://img.shields.io/badge/status-early%20development-yellow.svg)](#roadmap)
+
+</div>
+
+---
+
+Strata is a Cargo workspace of small, decoupled crates. Each subsystem (core loop, rendering, input, ECS, physics, audio, assets, editor) lives in its own crate with an explicit dependency graph defined in the specification. The engine is built in **phases**, and each phase ships a runnable example binary that demonstrates and verifies what it added.
+
+> [!WARNING]
+> Strata is in **early development** (Phase 2 of 6). APIs change without notice and nothing is published to crates.io yet. Use it to learn or experiment, or contribute to it. It is not ready for production games.
+
+## Table of contents
+
+- [Highlights](#highlights)
+- [Roadmap](#roadmap)
+- [Getting started](#getting-started)
+- [Running the examples](#running-the-examples)
+- [Writing a game](#writing-a-game)
+- [Architecture](#architecture)
+- [Design principles](#design-principles)
+- [Development workflow](#development-workflow)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Highlights
+
+**Available today**
+
+- **Fixed-timestep simulation, variable-rate rendering.** The `FixedTimestep` accumulator runs `on_fixed_update` at a fixed rate (60 Hz by default) and returns an interpolation factor `alpha ∈ [0, 1)` for smooth rendering. Frame deltas are clamped to 250 ms, which prevents a "spiral of death" after a breakpoint or a window drag.
+- **Robust GPU surface handling.** The renderer handles every `wgpu::CurrentSurfaceTexture` outcome (`Suboptimal`, `Outdated`, `Lost`, `Timeout`, `Occluded`, `Validation`) and minimised windows without panicking.
+- **Batched 2D sprite renderer.** A pre-allocated `SpriteBatcher` packs up to 10,000 quads into one dynamic vertex buffer over a static index buffer. It issues one `draw_indexed` per run of sprites that share a texture. Sorting is deterministic: by `(layer, z, texture)`, with submission order as the tie-break.
+- **Orthographic 2D camera** with position, zoom and rotation. It adjusts its aspect ratio when the window is resized.
+- **Textures** come from raw RGBA8 pixels or from decoded PNG/JPEG data, with `Nearest` (pixel art) or `Linear` sampling.
+- **Clear shader diagnostics.** WGSL compilation runs inside a `wgpu` validation error scope, so a broken shader logs an error and does not crash.
+- **No `unsafe`.** Every crate is `#![forbid(unsafe_code)]`.
+- **Headless core.** `strata_core` has no dependency on `winit` or `wgpu`, so its tests run without a GPU or a display server.
+
+**Planned** (see [Roadmap](#roadmap)): a sparse-set ECS, keyboard/mouse/gamepad input with action maps, 2D rigid-body physics, positional audio, an async asset server with hot-reload, `.ron` scene serialisation, an `egui` editor overlay, and 3D rendering with glTF and PBR.
+
+## Roadmap
+
+The full specification, including every functional and non-functional requirement, is in [docs/SRS.md](docs/SRS.md).
+
+| Phase | Focus | Crates | Example | Status |
+| :---: | :--- | :--- | :--- | :---: |
+| 1 | Core loop, windowing, GPU surface | `strata_core`, `strata_render`, `strata_app` | `phase1_window` | ✅ Done |
+| 2 | 2D rendering pipeline (textures, camera, batching) | `strata_render` | `phase2_sprites` | ✅ Done |
+| 3 | Entity Component System and input | `strata_ecs`, `strata_input` | `phase3_ecs_input` | 🔜 Next |
+| 4 | 2D physics and positional audio | `strata_physics`, `strata_audio` | `phase4_physics_audio` | Planned |
+| 5 | Assets, scene serialisation, editor UI | `strata_assets`, `strata_editor` | `phase5_editor` | Planned |
+| 6 | 3D rendering (perspective, depth, glTF, PBR) | `strata_render` (3D) | `phase6_3d_scene` | Planned |
+
+A phase is complete only when its acceptance criteria ([SRS §6](docs/SRS.md#6-verification--acceptance-criteria)) pass.
+
+**Out of scope for v1:** 3D physics, networking, scripting languages and mobile targets.
+
+## Getting started
+
+### Prerequisites
+
+- **Rust 1.87 or newer** (the MSRV, set by `wgpu` 31), installed via [rustup](https://rustup.rs).
+- **A GPU and driver** that support Vulkan 1.1+, DirectX 12 or Metal. Software rasterisers (Mesa `lavapipe`/`llvmpipe`) work too, slowly.
+
+Platform-specific system packages:
+
+<details>
+<summary><b>Linux (Debian/Ubuntu)</b></summary>
+
+```sh
+sudo apt-get install -y \
+  libvulkan1 mesa-vulkan-drivers vulkan-tools \
+  libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+  libwayland-dev libxkbcommon-dev libxkbcommon-x11-0 \
+  libasound2-dev libudev-dev pkg-config cmake
+```
+
+`libasound2-dev` and `libudev-dev` are not required until audio (Phase 4) and gamepad input (Phase 3) land. Installing them now saves a step later.
+
+</details>
+
+<details>
+<summary><b>Windows</b></summary>
+
+Install the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/) with the "Desktop development with C++" workload. DirectX 12 ships with Windows 10/11.
+
+</details>
+
+<details>
+<summary><b>macOS</b></summary>
+
+Install the Xcode Command Line Tools (`xcode-select --install`). Metal is built in.
+
+</details>
+
+### Option A: Dev Container (recommended on Linux / WSL2)
+
+The repository ships a [Dev Container](.devcontainer/) based on `debian:bookworm`. It includes the Mesa Vulkan drivers and the X11/Wayland libraries, so the container can build and run the examples.
+
+1. Install Docker and the VS Code [Dev Containers](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers) extension.
+2. Clone the repository and open it in VS Code.
+3. Run **Dev Containers: Reopen in Container**.
+
+> [!NOTE]
+> The current `devcontainer.json` bind-mounts WSLg's sockets (`/mnt/wslg`), so it is set up for **Windows + WSL2**. On native Linux, change the mounts to your host's `/tmp/.X11-unix` and `$XDG_RUNTIME_DIR`. On macOS, use a native toolchain (Option B), because a container cannot reach the Metal GPU.
+
+### Option B: Native toolchain
+
+```sh
+git clone https://github.com/Jacques-Murray/strata-engine.git
+cd strata-engine
+cargo build --workspace
+cargo test --workspace
+```
+
+## Running the examples
+
+```sh
+# Phase 1: window and fixed-timestep loop. The clear colour pulses, driven by 60 Hz ticks.
+cargo run -p phase1_window
+
+# Phase 2: 2,500 rotating, alpha-blended sprites from one procedural atlas,
+# drawn in a single batched draw call under a panning, zooming camera.
+cargo run -p phase2_sprites --release
+```
+
+Logging uses [`env_logger`](https://docs.rs/env_logger) with `info` as the default level. Adjust it with `RUST_LOG`:
+
+```sh
+RUST_LOG=debug cargo run -p phase2_sprites
+RUST_LOG=info,wgpu_core=warn,wgpu_hal=warn cargo run -p phase2_sprites   # quieter wgpu
+```
+
+### Troubleshooting
+
+| Symptom | Fix |
+| :--- | :--- |
+| Under WSLg, the window intermittently fails to appear | Wayland under WSLg can be unreliable. Force X11 with `WAYLAND_DISPLAY= cargo run -p phase1_window`. |
+| `No suitable GPU adapter found` | Check that a Vulkan driver is installed (`vulkaninfo --summary`). In containers, `mesa-vulkan-drivers` provides the `lavapipe` software fallback. |
+| Very low frame rate in the container | You are probably on `lavapipe` (CPU rendering). Pass the host GPU through (`/dev/dri`) or run natively. |
+
+## Writing a game
+
+A game implements the `GameLogic` trait. `strata_app` owns the window, the event loop and the GPU. It calls your hooks with a `Renderer2D` frontend, which lets you create textures, move the camera and queue sprites without ever touching `wgpu` or `winit`.
+
+```rust
+use std::time::Duration;
+use strata_app::strata_render::{SamplerFilter, Sprite, TextureId};
+use strata_app::{EngineApp, EngineConfig, Renderer2D};
+use strata_core::GameLogic;
+use strata_core::math::Vec2;
+
+#[derive(Default)]
+struct MyGame {
+    texture: Option<TextureId>,
+    angle: f32,
+}
+
+impl GameLogic<Renderer2D<'_>> for MyGame {
+    /// Called once, after the window and GPU are ready.
+    fn on_init(&mut self, renderer: &mut Renderer2D<'_>) {
+        let white_pixel = [255u8; 4];
+        self.texture = renderer
+            .create_texture_rgba8(1, 1, &white_pixel, SamplerFilter::Nearest, Some("white"))
+            .ok();
+    }
+
+    /// Deterministic simulation: runs at exactly `fixed_tick_hz`, whatever the frame rate.
+    fn on_fixed_update(&mut self, fixed_dt: Duration) {
+        self.angle += fixed_dt.as_secs_f32();
+    }
+
+    /// Per-frame, variable-rate work (input, UI, camera smoothing).
+    fn on_update(&mut self, _dt: Duration) {}
+
+    /// Queue draw commands. `alpha` is the interpolation factor between fixed ticks.
+    fn on_render(&mut self, renderer: &mut Renderer2D<'_>, _alpha: f64) {
+        if let Some(texture) = self.texture {
+            let mut sprite = Sprite::new(texture, Vec2::ZERO, Vec2::splat(128.0));
+            sprite.rotation = self.angle;
+            sprite.color = [0.4, 0.8, 1.0, 1.0];
+            renderer.draw_sprite(sprite);
+        }
+    }
+}
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    env_logger::init();
+    let config = EngineConfig {
+        title: "My Strata Game".into(),
+        fixed_tick_hz: 60.0,
+    };
+    EngineApp::new(config, MyGame::default())?.run()
+}
+```
+
+Strata is not on crates.io yet. To try it from another project, use a git dependency:
+
+```toml
+[dependencies]
+strata_app  = { git = "https://github.com/Jacques-Murray/strata-engine" }
+strata_core = { git = "https://github.com/Jacques-Murray/strata-engine" }
+env_logger  = "0.11"
+```
+
+### Frame lifecycle
+
+```text
+resumed ──► create window + RenderContext ──► GameLogic::on_init
+   │
+   └─► every frame (RedrawRequested):
+         Clock::tick()                       clamped delta (≤ 250 ms)
+         FixedTimestep::accumulate_and_step  0..N × on_fixed_update(fixed_dt)  → alpha
+         on_update(frame_dt)
+         on_render(renderer, alpha)          queue sprites, move camera
+         SpriteBatcher::prepare()            sort, build vertices, merge texture runs
+         RenderContext::render_frame()       acquire surface, 1 draw per run, present
+```
+
+## Architecture
+
+### Workspace layout
+
+```text
+strata-engine/
+├── .devcontainer/          Reproducible Linux/Vulkan build-and-run container
+├── Cargo.toml              Workspace dependencies, lints and shared package metadata
+├── docs/SRS.md             Software Requirements Specification (authoritative design)
+├── crates/
+│   ├── strata_core/        Clock, FixedTimestep, GameLogic trait, math re-exports (no GPU)
+│   ├── strata_render/      wgpu context, swapchain, WGSL shaders, Camera2D, textures, batching
+│   └── strata_app/         winit ApplicationHandler runner and Renderer2D frontend
+└── examples/
+    ├── phase1_window/
+    └── phase2_sprites/
+```
+
+Later phases add `strata_ecs`, `strata_input`, `strata_physics`, `strata_audio`, `strata_assets` and `strata_editor` ([SRS §2.2](docs/SRS.md#22-architectural-design--crate-topology)).
+
+### Crate responsibilities
+
+| Crate | Responsibility | Key types |
+| :--- | :--- | :--- |
+| [`strata_core`](crates/strata_core) | Platform-agnostic timing and the game lifecycle contract. Depends only on `glam`. | `Clock`, `FixedTimestep`, `GameLogic<R>`, `math::*` |
+| [`strata_render`](crates/strata_render) | GPU device and surface lifetime, the sprite pipeline and WGSL shaders. | `RenderContext`, `Camera2D`, `SpriteBatcher`, `Sprite`, `Texture2D` |
+| [`strata_app`](crates/strata_app) | OS event loop, wiring of the fixed timestep, and the renderer frontend handed to games. | `EngineApp`, `EngineConfig`, `Renderer2D` |
+
+### Dependency graph
+
+Crates may depend only along the edges listed in [SRS §2.2.1](docs/SRS.md#221-dependency-graph-normative). Any other edge is a defect.
+
+```text
+strata_core    → glam, log                         (no winit, no wgpu)
+strata_render  → strata_core (+ wgpu, winit, image, bytemuck, pollster)
+strata_app     → strata_core, strata_render (+ winit, wgpu, pollster)
+```
+
+`GameLogic<R>` is generic over the renderer frontend `R`, which keeps `strata_core` free of graphics types: `strata_app` supplies `Renderer2D` as `R`.
+
+## Design principles
+
+- **Separation of concerns.** The headless crates (`strata_core`, and later `strata_ecs`, `strata_input` and `strata_physics`) never depend on `winit` or `wgpu`, so `cargo test` runs on a machine with no GPU.
+- **Memory safety.** `unsafe` is forbidden workspace-wide. The only planned exception is `strata_ecs`, for type-erased storage. It will require `// SAFETY:` comments, tests and a passing `cargo miri test`.
+- **Determinism.** Gameplay runs in fixed ticks with a deterministic system order, storage-order iteration (never `HashMap` order) and a seeded RNG. The guarantee covers the same binary on the same machine; cross-platform bit-exactness is not a goal.
+- **No allocations in steady state.** Render loops reuse pre-allocated buffers (`Vec::clear`) and sort in place.
+- **Each phase is runnable.** Every phase ends with an example binary that exercises what it introduced.
+
+## Development workflow
+
+Before you open a pull request, run the checks that [CI](.github/workflows/ci.yml) enforces ([SRS NFR-5.7](docs/SRS.md#53-maintainability--quality-assurance)):
+
+```sh
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+```
+
+Clippy runs with `all` and `pedantic` enabled at the workspace level. CI also runs the tests on Linux, Windows and macOS, builds the rustdoc with warnings as errors, checks the build on the MSRV (1.87), and verifies that `strata_core` never depends on `winit` or `wgpu`. Planned quality gates include ≥ 80 % line coverage for headless crates (`cargo llvm-cov`) and Miri for `strata_ecs`.
+
+### Pinned dependency versions
+
+| Crate | Version | Notes |
+| :--- | :--- | :--- |
+| `wgpu` | 31 | Sets the MSRV (1.87) |
+| `winit` | 0.30 | `ApplicationHandler` API |
+| `glam` | 0.34 | Projections from `glam::camera::rh::proj::directx` |
+| `bytemuck` | 1.25 | `derive` feature |
+| `image` | 0.25 | `png` + `jpeg` features only |
+
+The full table, including dependencies planned for later phases, is in [SRS §1.4.1](docs/SRS.md#141-package-versions). `Cargo.lock` is committed.
+
+## Documentation
+
+| Document | Contents |
+| :--- | :--- |
+| [docs/SRS.md](docs/SRS.md) | Software Requirements Specification: architecture, requirements per phase, NFRs, acceptance criteria |
+| [CONTRIBUTING.md](CONTRIBUTING.md) | How to set up, make changes and submit pull requests |
+| [CHANGELOG.md](CHANGELOG.md) | Notable changes per release |
+| [SECURITY.md](SECURITY.md) | How to report a vulnerability privately |
+| [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md) | Community standards |
+
+Generate the API docs locally with `cargo doc --workspace --no-deps --open`.
+
+## Contributing
+
+Contributions are welcome: bug reports, documentation fixes, tests, and work on upcoming phases. Read [CONTRIBUTING.md](CONTRIBUTING.md) first. For anything larger than a small fix, open an issue to discuss it before you start, so the work lines up with the [SRS](docs/SRS.md) and the current phase.
+
+All participants are expected to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
+
+## License
+
+Strata Engine is dual-licensed under either of
+
+- **Apache License, Version 2.0** ([LICENSE-APACHE](LICENSE-APACHE) or <https://www.apache.org/licenses/LICENSE-2.0>)
+- **MIT License** ([LICENSE-MIT](LICENSE-MIT) or <https://opensource.org/licenses/MIT>)
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution you intentionally submit for inclusion in the work, as defined in the Apache-2.0 license, shall be dual-licensed as above, without any additional terms or conditions.
+
+## Acknowledgements
+
+Strata stands on the shoulders of the Rust graphics and gamedev ecosystem, in particular [`wgpu`](https://github.com/gfx-rs/wgpu), [`winit`](https://github.com/rust-windowing/winit), [`glam`](https://github.com/bitshifter/glam-rs), [`bytemuck`](https://github.com/Lokathor/bytemuck) and [`image`](https://github.com/image-rs/image).

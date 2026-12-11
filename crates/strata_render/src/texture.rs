@@ -1,4 +1,4 @@
-/// Opaque handle identifying a GPU texture registered with [`RenderContext`].
+/// Opaque handle identifying a GPU texture registered with [`RenderContext`](crate::RenderContext).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TextureId(pub u32);
 

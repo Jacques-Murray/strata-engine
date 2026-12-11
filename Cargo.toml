@@ -7,6 +7,7 @@ members = [
     "crates/strata_input",
     "crates/strata_physics",
     "crates/strata_audio",
+    "crates/strata_assets",
     "crates/strata_render",
     "crates/strata_app",
     "examples/phase1_window",
@@ -32,6 +33,7 @@ strata_ecs_macros = { path = "crates/strata_ecs_macros" }
 strata_input = { path = "crates/strata_input" }
 strata_physics = { path = "crates/strata_physics" }
 strata_audio = { path = "crates/strata_audio" }
+strata_assets = { path = "crates/strata_assets" }
 strata_render = { path = "crates/strata_render" }
 strata_app = { path = "crates/strata_app" }
 winit = "0.30"
@@ -46,6 +48,10 @@ image = { version = "0.25", default-features = false, features = [
 log = "0.4"
 env_logger = "0.11"
 gilrs = "0.11"
+serde = { version = "1.0", features = ["derive"] }
+ron = "0.12"
+notify = "8.2"
+tempfile = "3"
 kira = { version = "0.12", default-features = false, features = [
     "cpal",
     "wav",

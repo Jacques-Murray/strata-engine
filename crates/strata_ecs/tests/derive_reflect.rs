@@ -18,10 +18,14 @@ struct Pair(f32, #[reflect(skip)] u8, i16);
 struct Marker;
 
 #[derive(Debug, PartialEq, Reflect)]
+struct Name(String, #[reflect(skip)] u8);
+
+#[derive(Debug, PartialEq, Reflect)]
 enum Mode {
     Idle,
     Walk { speed: f32 },
     Follow(Entity, #[reflect(skip)] u8, f32),
+    Say(String),
 }
 
 #[derive(Debug, PartialEq, Reflect)]
@@ -83,6 +87,23 @@ fn skipped_fields_are_defaulted() {
     assert_eq!(
         Pair::from_value(&pair.to_value()).unwrap(),
         Pair(1.5, 0, -2)
+    );
+}
+
+#[test]
+fn newtypes_are_transparent() {
+    assert_eq!(Name(s("a"), 3).to_value(), Value::Str(s("a")));
+    assert_eq!(
+        Name::from_value(&Value::Str(s("a"))).unwrap(),
+        Name(s("a"), 0)
+    );
+    assert_eq!(
+        round_trip(&Mode::Say(s("hi"))),
+        Value::Map(vec![(s("Say"), Value::Str(s("hi")))])
+    );
+    assert_eq!(
+        Name::from_value(&Value::Int(1)).unwrap_err().to_string(),
+        "expected string, found integer"
     );
 }
 

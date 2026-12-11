@@ -11,9 +11,10 @@ use syn::{
 /// Derives `strata_ecs::Reflect`.
 ///
 /// - Structs with named fields become a `Value::Map` of their fields in declaration order.
-/// - Tuple structs become a `Value::Seq`; unit structs an empty map.
+/// - Tuple structs become a `Value::Seq`, except newtypes (one reflected field), which are
+///   reflected as that field alone. Unit structs become an empty map.
 /// - Enum unit variants become `Value::Str(variant name)`; variants with fields become a
-///   one-entry map from the variant name to the fields (a map or a sequence).
+///   one-entry map from the variant name to the fields (laid out like a struct).
 ///
 /// `#[reflect(skip)]` on a field leaves it out of the value; rebuilding fills it with
 /// `Default::default()`. Every type parameter gets a `Reflect` bound.
@@ -122,6 +123,11 @@ impl FieldList {
         Ok(Self { shape, fields })
     }
 
+    /// A tuple with exactly one reflected field, which is reflected as that field alone.
+    fn is_newtype(&self) -> bool {
+        self.shape == Shape::Tuple && self.fields.iter().filter(|f| !f.skip).count() == 1
+    }
+
     /// The value of the listed fields, given an expression for each field.
     fn value_of(&self, access: impl Fn(&Field) -> TokenStream2) -> TokenStream2 {
         let kept = self.fields.iter().filter(|f| !f.skip);
@@ -137,11 +143,15 @@ impl FieldList {
                 quote!(::strata_ecs::Value::Map(::std::vec![#(#entries),*]))
             }
             Shape::Tuple => {
-                let items = kept.map(|f| {
+                let mut items = kept.map(|f| {
                     let expr = access(f);
                     quote!(::strata_ecs::Reflect::to_value(#expr))
                 });
-                quote!(::strata_ecs::Value::Seq(::std::vec![#(#items),*]))
+                if self.is_newtype() {
+                    items.next().unwrap_or_default()
+                } else {
+                    quote!(::strata_ecs::Value::Seq(::std::vec![#(#items),*]))
+                }
             }
             Shape::Unit => quote!(::strata_ecs::Value::Map(::std::vec::Vec::new())),
         }
@@ -193,6 +203,8 @@ impl FieldList {
                 } else if self.shape == Shape::Named {
                     let key = member_name(member);
                     quote!(::strata_ecs::field(#source, #key)?)
+                } else if self.is_newtype() {
+                    quote!(::strata_ecs::Reflect::from_value(#source)?)
                 } else {
                     let i = position;
                     position += 1;

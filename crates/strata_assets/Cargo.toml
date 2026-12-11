@@ -1,0 +1,31 @@
+[package]
+name = "strata_assets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Asset management for Strata Engine: reference-counted handles, background loading, hot reload and .ron scenes."
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[features]
+default = ["hot-reload"]
+## Watch the asset folder and reload changed files (debug builds only).
+hot-reload = ["dep:notify"]
+
+[dependencies]
+strata_core = { workspace = true }
+strata_ecs = { workspace = true }
+serde = { workspace = true }
+ron = { workspace = true }
+image = { workspace = true }
+log = { workspace = true }
+notify = { workspace = true, optional = true }
+
+[dev-dependencies]
+tempfile = { workspace = true }
+
+[lints]
+workspace = true

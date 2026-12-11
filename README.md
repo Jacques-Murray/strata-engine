@@ -109,10 +109,19 @@ The repository ships a [Dev Container](.devcontainer/) based on `debian:bookworm
 
 1. Install Docker and the VS Code [Dev Containers](https://marketplace.visualstudio.com/items?itemName=ms-vscode-remote.remote-containers) extension.
 2. Clone the repository and open it in VS Code.
-3. Run **Dev Containers: Reopen in Container**.
+3. Run **Dev Containers: Reopen in Container** and pick the configuration for your host:
+
+| Configuration | Host | Display and audio |
+| :--- | :--- | :--- |
+| **Strata Engine Dev (Linux)**: [`.devcontainer/linux`](.devcontainer/linux/devcontainer.json) | Native Linux, X11 or Wayland session | Mounts `/tmp/.X11-unix` and your `$XDG_RUNTIME_DIR` (Wayland, PulseAudio/PipeWire) |
+| **Strata Engine Dev (WSL2 / WSLg)**: [`.devcontainer/wslg`](.devcontainer/wslg/devcontainer.json) | Windows 10/11 + WSL2 | Mounts WSLg's sockets from `/mnt/wslg` |
+
+On macOS, use a native toolchain (Option B), because a container cannot reach the Metal GPU.
 
 > [!NOTE]
-> The current `devcontainer.json` bind-mounts WSLg's sockets (`/mnt/wslg`), so it is set up for **Windows + WSL2**. On native Linux, change the mounts to your host's `/tmp/.X11-unix` and `$XDG_RUNTIME_DIR`. On macOS, use a native toolchain (Option B), because a container cannot reach the Metal GPU.
+> **Native Linux, X11 sessions:** if the window fails to open with an X11 authorization error, allow local connections from your own user on the host with `xhost +SI:localuser:$(id -un)`. Wayland sessions don't need this.
+>
+> **GPU acceleration:** by default the container renders with Mesa's `lavapipe` (CPU) Vulkan driver. To use an AMD/Intel GPU on native Linux, uncomment the `runArgs` line in [`.devcontainer/linux/devcontainer.json`](.devcontainer/linux/devcontainer.json) and set the `render` group ID as its comment describes.
 
 ### Option B: Native toolchain
 

@@ -22,7 +22,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   - `strata_app`: `EngineApp`, a `winit` `ApplicationHandler` that defers window and GPU creation until `resumed`.
   - `phase1_window` example: a pulsing clear colour driven by 60 Hz fixed ticks.
 - Software Requirements Specification ([docs/SRS.md](docs/SRS.md)).
-- Dev Container with Mesa/Vulkan and X11/Wayland support.
+- Dev Container with Mesa/Vulkan and X11/Wayland support, with separate configurations for native Linux (`.devcontainer/linux`) and Windows + WSL2/WSLg (`.devcontainer/wslg`).
 - GitHub Actions CI: format, Clippy, tests on Linux/Windows/macOS, rustdoc, an MSRV (1.87) build check, and a headless dependency check for `strata_core`.
 - Open-source project documentation: README, contributing guide, code of conduct, security policy, issue and PR templates, and dual MIT/Apache-2.0 licensing.
 

@@ -1,0 +1,45 @@
+// Dev container for a native Linux host (X11 or Wayland session).
+// For Windows + WSL2 (WSLg), use ../wslg/devcontainer.json instead.
+{
+    "name": "Strata Engine Dev (Linux)",
+    "build": {
+        "dockerfile": "../Dockerfile",
+        "context": ".."
+    },
+    // Remap the container user's UID/GID to the host user's, so the bind-mounted runtime
+    // directory (mode 0700) and X11/Wayland sockets are accessible. This is the default on Linux.
+    "updateRemoteUserUID": true,
+    "containerEnv": {
+        "DISPLAY": "${localEnv:DISPLAY}",
+        "WAYLAND_DISPLAY": "${localEnv:WAYLAND_DISPLAY}",
+        // Mounted at the same path as on the host (below), so these paths stay valid.
+        // The runtime dir also holds the PulseAudio/PipeWire sockets used for audio.
+        "XDG_RUNTIME_DIR": "${localEnv:XDG_RUNTIME_DIR:/run/user/1000}",
+        "XAUTHORITY": "${localEnv:XAUTHORITY}"
+    },
+    "mounts": [
+        "source=/tmp/.X11-unix,target=/tmp/.X11-unix,type=bind",
+        "source=${localEnv:XDG_RUNTIME_DIR:/run/user/1000},target=${localEnv:XDG_RUNTIME_DIR:/run/user/1000},type=bind"
+    ],
+    // Hardware GPU (optional). Without it, wgpu falls back to Mesa's lavapipe (CPU) Vulkan driver.
+    // For AMD/Intel GPUs, uncomment the line below. The container user also needs the host's
+    // "render" group: replace 109 with the output of `getent group render | cut -d: -f3`.
+    // NVIDIA GPUs additionally need the NVIDIA Container Toolkit and "--gpus=all".
+    // "runArgs": ["--device=/dev/dri", "--group-add=109"],
+    "customizations": {
+        "vscode": {
+            "extensions": [
+                "rust-lang.rust-analyzer",
+                "tamasfe.even-better-toml",
+                "fill-labs.dependi",
+                "wgsl-analyzer.wgsl-analyzer",
+                "anthropic.claude-code",
+                "openai.chatgpt",
+                "google.google-antigravity"
+            ],
+            "settings": {
+                "editor.formatOnSave": true
+            }
+        }
+    }
+}

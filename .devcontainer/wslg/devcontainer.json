@@ -1,0 +1,35 @@
+// Dev container for Windows + WSL2, using WSLg for display and audio.
+// WSLg exposes its X11/Wayland/PulseAudio sockets under /mnt/wslg. For a native Linux host,
+// use ../linux/devcontainer.json instead.
+{
+    "name": "Strata Engine Dev (WSL2 / WSLg)",
+    "build": {
+        "dockerfile": "../Dockerfile",
+        "context": ".."
+    },
+    "containerEnv": {
+        "DISPLAY": "${localEnv:DISPLAY}",
+        "WAYLAND_DISPLAY": "${localEnv:WAYLAND_DISPLAY}",
+        "XDG_RUNTIME_DIR": "/mnt/wslg/runtime-dir"
+    },
+    "mounts": [
+        "source=/mnt/wslg/.X11-unix,target=/tmp/.X11-unix,type=bind",
+        "source=/mnt/wslg,target=/mnt/wslg,type=bind"
+    ],
+    "customizations": {
+        "vscode": {
+            "extensions": [
+                "rust-lang.rust-analyzer",
+                "tamasfe.even-better-toml",
+                "fill-labs.dependi",
+                "wgsl-analyzer.wgsl-analyzer",
+                "anthropic.claude-code",
+                "openai.chatgpt",
+                "google.google-antigravity"
+            ],
+            "settings": {
+                "editor.formatOnSave": true
+            }
+        }
+    }
+}

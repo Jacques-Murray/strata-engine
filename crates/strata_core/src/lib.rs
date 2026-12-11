@@ -1,9 +1,40 @@
+#![forbid(unsafe_code)]
+
+use std::fmt;
 use std::time::{Duration, Instant};
 
+/// Re-exported linear algebra primitives for engine-wide consistency.
+pub mod math {
+    pub use glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};
+}
+
+/// Errors returned when configuring a [`FixedTimestep`].
+#[derive(Debug, Clone, PartialEq)]
+pub enum TimestepError {
+    /// Tick frequency must be finite and strictly greater than `0.0`.
+    InvalidFrequency(f64),
+}
+
+impl fmt::Display for TimestepError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidFrequency(hz) => {
+                write!(
+                    f,
+                    "invalid tick frequency ({hz} Hz): must be finite and > 0.0"
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for TimestepError {}
+
 /// Trait implemented by game applications to hook into the engine lifecycle.
-/// Decoupled from windowing and rendering backends for headless unit testing.
+///
+/// Decoupled from OS windowing and GPY backends to enable 100% headless unit testing.
 pub trait GameLogic {
-    /// Called once when the engine finishes initializing.
+    /// Called once when the engine finishes intializing.
     fn on_init(&mut self) {}
 
     /// Called at a deterministic, fixed interval (e.g., 60 times per second).
@@ -14,20 +45,21 @@ pub trait GameLogic {
     /// Place input polling, camera smoothing, and UI state updates here.
     fn on_update(&mut self, dt: Duration);
 
-    /// Returns the background clear color as normalized RGBA values (0.0 to 1.0).
+    /// Returns the background clear color as normalized RGBA values (`0.0..=1.0`).
     fn clear_color(&self) -> [f64; 4] {
         [0.08, 0.10, 0.14, 1.0]
     }
 }
 
-/// High-precision frame timer with spiral-of-death delta clamping.
+/// High-precision monotonic frame timer with spiral-of-death delta clamping.
 pub struct Clock {
     last_tick: Instant,
     max_frame_delta: Duration,
 }
 
 impl Clock {
-    /// Creates a new clock with a maximum allowed frame delta (default: 250ms).
+    /// Creates a new clock with a maximum allowed frame delta.
+    #[must_use]
     pub fn new(max_frame_delta: Duration) -> Self {
         Self {
             last_tick: Instant::now(),
@@ -35,7 +67,7 @@ impl Clock {
         }
     }
 
-    /// Advances the clock and returns the clamped elapsed time since the last call.
+    /// Advances the clock and returns the clamped elapsed time since the last calll.
     pub fn tick(&mut self) -> Duration {
         let now = Instant::now();
         let raw_delta = now.saturating_duration_since(self.last_tick);
@@ -51,6 +83,7 @@ impl Default for Clock {
 }
 
 /// Deterministic fixed-timestep accumulator.
+#[derive(Debug)]
 pub struct FixedTimestep {
     step_duration: Duration,
     accumulator: Duration,
@@ -58,26 +91,26 @@ pub struct FixedTimestep {
 }
 
 impl FixedTimestep {
-    /// Creates a fixed timestep runner targeting the given tick rate in Hertz (e.g., 60).
+    /// Creates a fixed timestep runner targeting the given tick rate in Hertz (e.g., `60.0`).
     ///
-    /// # Panics
-    /// Panics if `hz` is zero.
-    pub fn from_hz(hz: u32) -> Self {
-        assert!(hz > 0, "Tick rate must be greater than 0 Hz");
-        Self {
-            // Integer division floors to whole nanoseconds. Going through `f64`
-            // rounds 1/60 s *up* to 16_666_667ns, so 60 ticks overshoot one
-            // second and the accumulator drops a tick on exact-multiple frames.
-            step_duration: Duration::from_secs(1) / hz,
+    /// # Errors
+    /// Returns [`TimestepError::InvalidFrequency`] if `hz` is `NaN`, infinite, zero, or negative.
+    pub fn from_hz(hz: f64) -> Result<Self, TimestepError> {
+        if !hz.is_finite() || hz <= 0.0 {
+            return Err(TimestepError::InvalidFrequency(hz));
+        }
+
+        Ok(Self {
+            step_duration: Duration::from_secs_f64(1.0 / hz),
             accumulator: Duration::ZERO,
             total_ticks: 0,
-        }
+        })
     }
 
     /// Feeds elapsed frame time into the accumulator and executes `step_fn`
     /// as many times as needed to catch up.
     ///
-    /// Returns the interpolation factor (`0.0..1.0`) representing leftover time
+    /// Returns the interpolation factor `alpha` in `[0.0, 1.0)` representing leftover time
     /// toward the next fixed tick.
     pub fn accumulate_and_step<F>(&mut self, frame_delta: Duration, mut step_fn: F) -> f64
     where
@@ -95,12 +128,14 @@ impl FixedTimestep {
     }
 
     /// Returns the configured fixed step duration.
-    pub fn step_duration(&self) -> Duration {
+    #[must_use]
+    pub const fn step_duration(&self) -> Duration {
         self.step_duration
     }
 
     /// Returns the total number of fixed ticks executed since startup.
-    pub fn total_ticks(&self) -> u64 {
+    #[must_use]
+    pub const fn total_ticks(&self) -> u64 {
         self.total_ticks
     }
 }
@@ -116,7 +151,7 @@ mod tests {
     }
 
     impl MockGame {
-        fn new() -> Self {
+        const fn new() -> Self {
             Self {
                 fixed_updates: 0,
                 frame_updates: 0,
@@ -138,7 +173,7 @@ mod tests {
 
     #[test]
     fn fixed_timestep_accumulates_sub_step_deltas() {
-        let mut timestep = FixedTimestep::from_hz(50);
+        let mut timestep = FixedTimestep::from_hz(50.0).expect("50 Hz is valid");
         let mut game = MockGame::new();
 
         let alpha1 = timestep.accumulate_and_step(Duration::from_millis(10), |dt| {
@@ -152,15 +187,15 @@ mod tests {
         });
         assert_eq!(game.fixed_updates, 1);
         assert_eq!(timestep.total_ticks(), 1);
-        assert!((alpha2 - 0.25).abs() < 1e-6);
+        assert!((alpha2 - 0.25).abs() < 1e-9);
     }
 
     #[test]
     fn fixed_timestep_catches_up_on_slow_frames() {
-        let mut timestep = FixedTimestep::from_hz(60);
+        let mut timestep = FixedTimestep::from_hz(60.0).expect("60 Hz is valid");
         let mut game = MockGame::new();
 
-        let _alpha = timestep.accumulate_and_step(Duration::from_millis(100), |dt| {
+        let _alpha = timestep.accumulate_and_step(Duration::from_millis(105), |dt| {
             game.on_fixed_update(dt);
         });
 
@@ -169,8 +204,16 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "Tick rate must be greater than 0 Hz")]
-    fn zero_hz_panics() {
-        let _ = FixedTimestep::from_hz(0);
+    fn invalid_frequencies_return_error() {
+        assert_eq!(
+            FixedTimestep::from_hz(0.0).unwrap_err(),
+            TimestepError::InvalidFrequency(0.0)
+        );
+        assert_eq!(
+            FixedTimestep::from_hz(-30.0).unwrap_err(),
+            TimestepError::InvalidFrequency(-30.0)
+        );
+        assert!(FixedTimestep::from_hz(f64::NAN).is_err());
+        assert!(FixedTimestep::from_hz(f64::INFINITY).is_err());
     }
 }

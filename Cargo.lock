@@ -2046,6 +2046,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "strata_physics"
+version = "0.1.0"
+dependencies = [
+ "strata_core",
+ "strata_ecs",
+]
+
+[[package]]
 name = "strata_render"
 version = "0.1.0"
 dependencies = [

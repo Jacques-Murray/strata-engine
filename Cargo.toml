@@ -4,6 +4,7 @@ members = [
     "crates/strata_core",
     "crates/strata_ecs",
     "crates/strata_input",
+    "crates/strata_physics",
     "crates/strata_render",
     "crates/strata_app",
     "examples/phase1_window",

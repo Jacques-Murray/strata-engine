@@ -1,0 +1,18 @@
+[package]
+name = "strata_physics"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+description = "Deterministic 2D rigid-body physics for Strata Engine: bodies, colliders, sweep-and-prune, sequential impulses, raycasts."
+license.workspace = true
+repository.workspace = true
+keywords.workspace = true
+categories.workspace = true
+
+[dependencies]
+strata_core = { workspace = true }
+strata_ecs = { workspace = true }
+
+[lints]
+workspace = true

@@ -122,11 +122,15 @@ fn load_job<T: Send + Sync + 'static>(
         pending.store(false, Ordering::Release);
         // Every handle was dropped while the job waited: nothing to do.
         let Some(inner) = weak.upgrade() else { return };
-        let full = core.root.join(&inner.path);
+        // Keep only the result slot: holding `inner` would keep the asset alive (and counted
+        // by `asset_count`) after its last handle is dropped.
+        let (id, path, cell) = (inner.id, inner.path.clone(), Arc::clone(&inner.cell));
+        drop(inner);
+        let full = core.root.join(&path);
         let result = std::fs::read(&full)
             .map_err(|e| format!("{}: {e}", full.display()))
             .and_then(|bytes| {
-                catch_unwind(AssertUnwindSafe(|| loader(&bytes, &inner.path)))
+                catch_unwind(AssertUnwindSafe(|| loader(&bytes, &path)))
                     .unwrap_or_else(|_| Err("the asset loader panicked".to_owned()))
             });
         let kind = match &result {
@@ -134,20 +138,16 @@ fn load_job<T: Send + Sync + 'static>(
             Ok(_) => AssetEventKind::Loaded,
         };
         if let AssetEventKind::Failed(message) = &kind {
-            log::warn!("failed to load asset `{}`: {message}", inner.path.display());
+            log::warn!("failed to load asset `{}`: {message}", path.display());
         }
         // The event is recorded before the new state becomes visible, so code that sees the
         // handle loaded (e.g. after `Handle::wait`) also finds the event in `poll_events`.
-        inner.finish(result, |reloaded| {
+        cell.finish(result, |reloaded| {
             let kind = match kind {
                 AssetEventKind::Loaded if reloaded => AssetEventKind::Modified,
                 other => other,
             };
-            core.events().push(AssetEvent {
-                id: inner.id,
-                path: inner.path.clone(),
-                kind,
-            });
+            core.events().push(AssetEvent { id, path, kind });
         });
     })
 }

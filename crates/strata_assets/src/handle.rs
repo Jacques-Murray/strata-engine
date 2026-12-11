@@ -41,11 +41,12 @@ pub(crate) struct Slot<T> {
     pub(crate) version: u32,
 }
 
+/// The shared state behind every handle to one asset. Only handles hold it strongly, so the
+/// asset is freed exactly when the last handle drops.
 pub(crate) struct HandleInner<T> {
     pub(crate) id: AssetId,
     pub(crate) path: PathBuf,
-    slot: Mutex<Slot<T>>,
-    ready: Condvar,
+    pub(crate) cell: Arc<SlotCell<T>>,
 }
 
 impl<T> HandleInner<T> {
@@ -53,15 +54,30 @@ impl<T> HandleInner<T> {
         Self {
             id,
             path,
-            slot: Mutex::new(Slot {
-                state: LoadState::Loading,
-                value: None,
-                version: 0,
+            cell: Arc::new(SlotCell {
+                slot: Mutex::new(Slot {
+                    state: LoadState::Loading,
+                    value: None,
+                    version: 0,
+                }),
+                ready: Condvar::new(),
             }),
-            ready: Condvar::new(),
         }
     }
 
+    fn slot(&self) -> MutexGuard<'_, Slot<T>> {
+        self.cell.slot()
+    }
+}
+
+/// The load result of an asset. Load jobs hold this, not the [`HandleInner`], so a running
+/// load never keeps an asset alive after its handles are gone.
+pub(crate) struct SlotCell<T> {
+    slot: Mutex<Slot<T>>,
+    ready: Condvar,
+}
+
+impl<T> SlotCell<T> {
     fn slot(&self) -> MutexGuard<'_, Slot<T>> {
         // A panic while holding the lock leaves the slot consistent (each write is one
         // assignment), so a poisoned lock is safe to keep using.
@@ -149,6 +165,7 @@ impl<T> Handle<T> {
             }
             slot = self
                 .inner
+                .cell
                 .ready
                 .wait_timeout(slot, deadline - now)
                 .unwrap_or_else(PoisonError::into_inner)

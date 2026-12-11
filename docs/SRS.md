@@ -17,6 +17,7 @@
 | 1.2 | 2026-12-11 | Verified against the pinned crates: MSRV raised to 1.87 (required by `wgpu` 31); FR-2.2 / FR-6.1 updated to the `glam` 0.34 `camera` projection API; FR-1.3 updated for the renderer-generic `GameLogic`; FR-2.4 / FR-2.5 clarified (static index buffer, deterministic sort with submission-order tie-break); §2.2.1 dependency graph aligned with the windowing/image needs of `strata_render` and `strata_app`; added §1.4.1 package version table (checked against Context7); document formatting repaired. |
 | 1.3 | 2026-12-11 | Phase 3: locked `gilrs` at 0.11.2 in §1.4.1. |
 | 1.4 | 2026-12-11 | Phase 4: locked `kira` at 0.12.6 in §1.4.1; `cpal` is now a transitive dependency of `kira`. |
+| 1.5 | 2026-12-11 | Phase 5 (assets and scenes): FR-5.4 reworded: the registry stores value-conversion and component-access functions over a dynamic `Value`, and `serde` is used only at the file layer in `strata_assets`; `#[derive(Reflect)]` replaces the separate `Inspect` trait. §2.2.1 adds `strata_ecs_macros` and the external dependencies of `strata_assets`. Locked `serde`, `ron`, `notify`, `syn`, `quote` and `proc-macro2` in §1.4.1. Recorded the `egui` decision: 0.38 targets `wgpu` 30 and Rust 1.95, so the editor uses its own `egui` renderer on `wgpu` 31 and is the only part of the engine that needs Rust 1.95. |
 
 ---
 
@@ -86,9 +87,12 @@ Versions below were checked on 2026-12-11 against the [Context7](https://context
 | `kira` | Phase 4 | 0.12.6 | 0.12.6 | Audio backend. No declared MSRV; builds on 1.87. Default features off: `cpal`, `wav`, `pcm`, `ogg`, `vorbis`. Linux needs ALSA (`libasound2`). |
 | `rodio` | Phase 4 | — | 0.23.0 | Alternative audio backend (not used: `kira` was chosen). |
 | `cpal` | Phase 4 | transitive | 0.18.2 | Pulled in by `kira`'s `cpal` feature. |
-| `serde` | Phase 5 | — | 1.0.229 | `derive` feature. |
-| `ron` | Phase 5 | — | 0.12.3 | |
-| `egui` / `egui-wgpu` / `egui-winit` | Phase 5 | — | 0.37.0 | The `egui-wgpu` release must target the same `wgpu` major as the engine; verify at Phase 5 and align versions. |
+| `serde` | Phase 5 | 1.0.230 | 1.0.229 | `derive` feature. Used by `strata_assets` for the `.ron` scene format only. |
+| `ron` | Phase 5 | 0.12.3 | 0.12.3 | Scene files (FR-5.3). |
+| `notify` | Phase 5 | 8.2.1 | not versioned | Hot reload (FR-5.2), optional behind `strata_assets`' default `hot-reload` feature. 8.2.2 needs Rust 1.88, so the MSRV-aware resolver keeps 8.2.1. |
+| `syn` / `quote` / `proc-macro2` | Phase 5 | 2.0.119 / 1.0.47 / 1.0.107 | not versioned | `strata_ecs_macros` (`#[derive(Reflect)]`). |
+| `tempfile` | Phase 5 | 3.27.0 | not versioned | Dev-dependency of `strata_assets`. |
+| `egui` / `egui-winit` | Phase 5 | — | 0.37.0 | 0.38 (latest) needs Rust 1.95, and `egui-wgpu` 0.36–0.38 targets `wgpu` 30. The editor therefore uses `egui` + `egui-winit` 0.38 with its own renderer on `wgpu` 31, and only `strata_editor` (and `strata_app`'s `editor` feature) require Rust 1.95; the rest of the engine keeps MSRV 1.87. |
 | `criterion` | NFR-5.1 | — | not versioned | Dev-dependency for benchmarks. |
 
 Versions are pinned in the workspace `Cargo.toml` (`[workspace.dependencies]`) and locked in `Cargo.lock`. Update this table whenever a dependency is added or bumped. The workspace `rust-version` shall be raised whenever a dependency upgrade raises the effective MSRV.
@@ -133,11 +137,12 @@ Arrows mean "may depend on". Any edge not listed is prohibited and enforced in C
 
 ```text
 strata_core      → (glam, log)                               # no winit, no wgpu
-strata_ecs       → strata_core                               # no winit, no wgpu
+strata_ecs       → strata_core, strata_ecs_macros            # no winit, no wgpu
+strata_ecs_macros → (syn, quote, proc-macro2)                # proc-macro crate
 strata_input     → strata_core                               # own KeyCode/MouseButton/GamepadButton enums; no winit
 strata_physics   → strata_core, strata_ecs
 strata_audio     → strata_core, strata_ecs (+ audio backend)
-strata_assets    → strata_core, strata_ecs
+strata_assets    → strata_core, strata_ecs (+ serde, ron, image, notify)   # no winit, no wgpu
 strata_render    → strata_core, strata_ecs, strata_assets (+ wgpu, winit, image, bytemuck, pollster)
 strata_editor    → strata_render, strata_ecs, strata_input (+ egui)
 strata_app       → strata_core, strata_render, strata_input (+ winit, wgpu, gilrs, pollster)
@@ -257,7 +262,7 @@ Provides asynchronous asset loading, scene persistence, a component type registr
 - **FR-5.1 (Typed Asset Handles):** `AssetServer` shall return lightweight, cloneable `Handle<T>` IDs backed by reference-counted storage, preventing duplicate disk reads of identical textures, audio clips, or shaders.
 - **FR-5.2 (Hot-Reloading, native debug builds only):** Monitor the `assets/` directory and automatically reload modified WGSL shaders and textures without restarting the engine. A shader that fails to compile on reload keeps the previous pipeline active (see NFR-5.5).
 - **FR-5.3 (Scene Serialization):** Serialize and deserialize ECS `World` entities and their registered components to/from human-readable `.ron` scene files. Entity references inside components are remapped on load.
-- **FR-5.4 (Type Registry & Reflection):** `TypeRegistry` shall let a component type register a stable name, serde (de)serialization functions, and a field-inspection function (via a `#[derive(Reflect)]` macro in a `strata_ecs_macros` proc-macro crate, or a hand-written `Inspect` trait implementation). Only registered components are saved by FR-5.3 or editable in FR-5.5.
+- **FR-5.4 (Type Registry & Reflection):** `TypeRegistry` (in `strata_ecs`) shall let a component type register a stable name together with functions that read the component from an entity as a dynamic `Value` tree and build it from one (insert, has, remove). Types implement the `Reflect` trait, derived with `#[derive(Reflect)]` from the `strata_ecs_macros` proc-macro crate or written by hand for types with invariants. The same `Value` serves scene files (FR-5.3) and field inspection (FR-5.5); `serde` is used only where values become text, in `strata_assets`, so `strata_ecs` stays free of serialization dependencies. Only registered components are saved by FR-5.3 or editable in FR-5.5.
 - **FR-5.5 (In-Engine Editor Overlay):** Integrate `egui` (`egui-wgpu` + `egui-winit`) to render docked/floating panels for:
   - **Scene Hierarchy:** Tree view of active entities with spawn/despawn controls.
   - **Component Inspector:** Live editing of `Transform`, `Sprite`, `RigidBody`, and any registered component's fields.

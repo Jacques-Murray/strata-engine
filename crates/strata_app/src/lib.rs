@@ -4,6 +4,7 @@
 //! - [`EngineApp`] drives a single [`GameLogic`] implementation (Phases 1–2).
 //! - [`ecs::EcsApp`] (Cargo feature `ecs`) drives an ECS [`World`](strata_ecs::World) and
 //!   [`Schedule`](strata_ecs::Schedule), with keyboard, mouse and gamepad input (Phase 3).
+//!   The `physics` and `audio` features add `strata_physics` and `strata_audio` (Phase 4).
 //!
 //! Both own the OS event loop, the window, the GPU context and the fixed timestep. Platform
 //! input from `winit` and `gilrs` is translated into `strata_input` types here, so game code
@@ -25,11 +26,15 @@ use winit::{
     window::WindowId,
 };
 
+#[cfg(feature = "audio")]
+pub use strata_audio;
 /// Re-exports so games need not depend on these crates directly.
 #[cfg(feature = "ecs")]
 pub use strata_ecs;
 #[cfg(feature = "ecs")]
 pub use strata_input;
+#[cfg(feature = "physics")]
+pub use strata_physics;
 pub use strata_render;
 
 /// Renderer frontend handed to game code: texture creation, camera control, and sprite

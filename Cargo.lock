@@ -1555,6 +1555,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "phase3_ecs_input"
+version = "0.1.0"
+dependencies = [
+ "env_logger",
+ "log",
+ "strata_app",
+ "strata_core",
+ "strata_ecs",
+ "strata_input",
+]
+
+[[package]]
 name = "pin-project"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

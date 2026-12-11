@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Phase 3: Entity Component System and input** (`strata_ecs`, `strata_input`)
+  - `strata_ecs`: generational `Entity` handles, `SparseSet<T>` component columns keyed by `TypeId`, resources, and deferred `Commands`. It has no dependencies and no `unsafe`: columns sit behind `RefCell`.
+  - Typed queries (`Query<(Entity, &A, &mut B)>`) with `for_each`, `get`, `count` and a read-only `iter`. The smallest column drives iteration.
+  - Function systems taking up to 8 parameters (`Query`, `Res`, `ResMut`, `Commands`). Aliasing parameters are rejected with an error when the system is registered.
+  - `Schedule` with deterministic stages (`Startup`, `First`, `FixedUpdate`, `Update`, `Render`, `Last`). Commands are applied after each system, and a failing system is reported without stopping the others.
+  - `strata_input`: `InputState` for keyboard, mouse (cursor, scroll) and gamepads (buttons, axes with a radial dead zone). `JustPressed`/`JustReleased` are seen exactly once by fixed-tick code (FR-3.4).
+  - `ActionMap`: named button actions and axes bound to keys, mouse buttons, gamepad buttons and sticks.
+  - `strata_app` `ecs` feature: `EcsApp` runs the schedule, translates `winit` events and `gilrs` gamepad events (hot-plug included) into `InputState`, and provides the `FrameTime`, `FixedTime`, `SpriteQueue`, `ClearColor` and `AppExit` resources.
+  - `Camera2D::viewport_size` and `Camera2D::screen_to_world`.
+  - `phase3_ecs_input` example: keyboard and per-gamepad ships, mouse-click bursts, scroll zoom, all written as systems.
 - **Phase 2: 2D rendering pipeline** (`strata_render`)
   - `Vertex2D` (position, UV, colour) with `bytemuck` `Pod`/`Zeroable` derives.
   - `Camera2D`: right-handed, Y-up orthographic camera with position, zoom and rotation, uploaded through bind group 0.
@@ -26,8 +36,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - GitHub Actions CI: format, Clippy, tests on Linux/Windows/macOS, rustdoc, an MSRV (1.87) build check, and a headless dependency check for `strata_core`.
 - Open-source project documentation: README, contributing guide, code of conduct, security policy, issue and PR templates, and dual MIT/Apache-2.0 licensing.
 
+### Changed
+
+- `EngineApp` logs a window or renderer initialisation failure and exits cleanly instead of panicking.
+- CI installs `libudev-dev` and extends the headless dependency check to `strata_ecs` and `strata_input`.
+- Removed the redundant `homepage` package field, which duplicated `repository`.
+
 ### Fixed
 
+- Typo in a `Camera2D` doc comment.
 - `Cargo.lock` resolved `ordered-float` 5.5.1 (requires Rust 1.90), which broke the documented 1.87 MSRV; it is now pinned at 5.4.0.
 - Broken rustdoc intra-doc link to `RenderContext` in `strata_render::texture`.
 

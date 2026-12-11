@@ -8,6 +8,7 @@ members = [
     "crates/strata_app",
     "examples/phase1_window",
     "examples/phase2_sprites",
+    "examples/phase3_ecs_input",
 ]
 
 [workspace.package]
@@ -25,6 +26,7 @@ strata_core = { path = "crates/strata_core" }
 strata_ecs = { path = "crates/strata_ecs" }
 strata_input = { path = "crates/strata_input" }
 strata_render = { path = "crates/strata_render" }
+strata_app = { path = "crates/strata_app" }
 winit = "0.30"
 wgpu = "31.0"
 pollster = "1.0"

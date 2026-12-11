@@ -3,6 +3,10 @@
 use std::fmt;
 use std::time::{Duration, Instant};
 
+mod transform;
+
+pub use transform::Transform2D;
+
 /// Re-exported linear algebra primitives for engine-wide consistency.
 pub mod math {
     pub use glam::{Mat3, Mat4, Quat, Vec2, Vec3, Vec4};

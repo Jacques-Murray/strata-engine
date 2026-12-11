@@ -2,6 +2,12 @@ use bytemuck::{Pod, Zeroable};
 use strata_core::math::{Mat4, Vec2, Vec3};
 use wgpu::util::DeviceExt;
 
+/// Converts a viewport dimension to `f32`, clamping zero (minimized window) to `1`.
+#[allow(clippy::cast_precision_loss)] // Exact for all dimensions below 2^24 px.
+fn dim_to_f32(dim: u32) -> f32 {
+    dim.max(1) as f32
+}
+
 /// GPU uniform layout for [`Camera2D`]
 #[repr(C)]
 #[derive(Debug, Clone, Copy, Pod, Zeroable)]
@@ -27,15 +33,15 @@ impl Camera2D {
             position: Vec2::ZERO,
             zoom: 1.0,
             rotation: 0.0,
-            viewport_width: viewport_width.max(1) as f32,
-            viewport_height: viewport_height.max(1) as f32,
+            viewport_width: dim_to_f32(viewport_width),
+            viewport_height: dim_to_f32(viewport_height),
         }
     }
 
     /// Updates the camera viewport dimensions when the window resizes.
     pub fn resize(&mut self, width: u32, height: u32) {
-        self.viewport_width = width.max(1) as f32;
-        self.viewport_height = height.max(1) as f32;
+        self.viewport_width = dim_to_f32(width);
+        self.viewport_height = dim_to_f32(height);
     }
 
     /// Computes the combined View-Projection matrix (`0..1` dpeth range).
@@ -45,7 +51,10 @@ impl Camera2D {
         let half_w = (self.viewport_width * 0.5) / safe_zoom;
         let half_h = (self.viewport_height * 0.5) / safe_zoom;
 
-        let proj = Mat4::orthographic_rh(-half_w, half_w, -half_h, half_h, -1000.0, 1000.0);
+        // wgpu clip space: Z in [0, 1], Y up (the `directx` convention).
+        let proj = glam::camera::rh::proj::directx::orthographic(
+            -half_w, half_w, -half_h, half_h, -1000.0, 1000.0,
+        );
 
         let translation =
             Mat4::from_translation(Vec3::new(-self.position.x, -self.position.y, 0.0));

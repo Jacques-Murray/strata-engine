@@ -1,0 +1,61 @@
+name: Bug report
+description: Something crashes, renders incorrectly, or behaves differently from the docs/SRS.
+labels: ["bug", "triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug. **Security issues should not be filed here.** See [SECURITY.md](https://github.com/Jacques-Murray/strata-engine/blob/main/SECURITY.md).
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug, and what you expected to happen instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: The commands you ran (for example `cargo run -p phase2_sprites`), or a minimal code sample.
+      placeholder: |
+        1. cargo run -p phase2_sprites
+        2. Minimise and restore the window
+        3. ...
+    validations:
+      required: true
+  - type: input
+    id: commit
+    attributes:
+      label: Commit / version
+      description: Output of `git rev-parse --short HEAD`.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system
+      placeholder: "e.g. Windows 11 23H2, Ubuntu 24.04 (Wayland), macOS 15, WSL2 + WSLg"
+    validations:
+      required: true
+  - type: input
+    id: gpu
+    attributes:
+      label: GPU, driver and graphics backend
+      description: The adapter `wgpu` selected is printed at startup with `RUST_LOG=info,wgpu_core=info`.
+      placeholder: "e.g. NVIDIA RTX 3070 / 560.35 / Vulkan; llvmpipe (lavapipe) / Mesa 22.3"
+    validations:
+      required: true
+  - type: input
+    id: rust
+    attributes:
+      label: Rust version
+      description: Output of `rustc --version`.
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: Run with `RUST_LOG=debug` and paste the relevant output (and the panic backtrace, if any, from `RUST_BACKTRACE=1`).
+      render: text

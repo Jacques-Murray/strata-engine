@@ -88,9 +88,11 @@ pub struct DrawRun {
 /// Pre-allocated, zero-steady-state-allocation 2D sprite batcher per SRS FR-2.4 & NFR-5.3.
 pub struct SpriteBatcher {
     max_quads: usize,
-    sprites: Vec<Sprite>,
+    /// Queued sprites paired with their submission order (used as the final sort key).
+    sprites: Vec<(u32, Sprite)>,
     vertices: Vec<Vertex2D>,
     runs: Vec<DrawRun>,
+    dropped_this_frame: usize,
 }
 
 impl SpriteBatcher {
@@ -102,6 +104,7 @@ impl SpriteBatcher {
             sprites: Vec::with_capacity(max_quads),
             vertices: Vec::with_capacity(max_quads * 4),
             runs: Vec::with_capacity(64),
+            dropped_this_frame: 0,
         }
     }
 
@@ -122,18 +125,31 @@ impl SpriteBatcher {
         self.sprites.clear();
         self.vertices.clear();
         self.runs.clear();
+        self.dropped_this_frame = 0;
     }
 
     /// Queues a sprite for batching. Drops excess sprites if `max_quads` is reached.
     pub fn draw(&mut self, sprite: Sprite) {
         if self.sprites.len() < self.max_quads {
-            self.sprites.push(sprite);
+            // `max_quads` is bounded by the vertex buffer, so the index always fits in `u32`.
+            #[allow(clippy::cast_possible_truncation)]
+            let seq = self.sprites.len() as u32;
+            self.sprites.push((seq, sprite));
         } else {
-            log::warn!(
-                "SpriteBatcher reached capacity ({} quads); dropping sprite",
-                self.max_quads
-            );
+            if self.dropped_this_frame == 0 {
+                log::warn!(
+                    "SpriteBatcher reached capacity ({} quads); dropping excess sprites this frame",
+                    self.max_quads
+                );
+            }
+            self.dropped_this_frame += 1;
         }
+    }
+
+    /// Returns how many sprites were dropped this frame because capacity was reached.
+    #[must_use]
+    pub const fn dropped_this_frame(&self) -> usize {
+        self.dropped_this_frame
     }
 
     /// Sorts queued sprites deterministically per FR-2.5 (`layer`, `z`, `texture_id`),
@@ -143,19 +159,23 @@ impl SpriteBatcher {
             return (&[], &[]);
         }
 
-        // FR-2.5: Stable sort by (layer ascending, z back-to-front ascending, texture id tie-breaker)
-        self.sprites.sort_by(|a, b| {
+        // FR-2.5: deterministic sort by (layer ascending, z back-to-front ascending,
+        // texture id), with submission order as the final key. This yields the same order as a
+        // stable sort, but `sort_unstable_by` sorts in place without allocating (NFR-5.3),
+        // whereas `sort_by` allocates a scratch buffer for large slices.
+        self.sprites.sort_unstable_by(|(seq_a, a), (seq_b, b)| {
             a.layer
                 .cmp(&b.layer)
                 .then_with(|| a.z.total_cmp(&b.z))
                 .then_with(|| a.texture.cmp(&b.texture))
+                .then_with(|| seq_a.cmp(seq_b))
         });
 
-        let mut current_texture = self.sprites[0].texture;
+        let mut current_texture = self.sprites[0].1.texture;
         let mut run_index_start: u32 = 0;
         let mut run_index_count: u32 = 0;
 
-        for sprite in &self.sprites {
+        for (_, sprite) in &self.sprites {
             if sprite.texture != current_texture {
                 self.runs.push(DrawRun {
                     texture: current_texture,
@@ -282,11 +302,47 @@ mod tests {
     }
 
     #[test]
+    fn equal_keys_preserve_submission_order() {
+        let mut batcher = SpriteBatcher::new(100);
+        let tex = TextureId(0);
+
+        batcher.begin();
+        for i in 0..50u8 {
+            batcher.draw(Sprite::new(tex, Vec2::new(f32::from(i), 0.0), Vec2::ONE));
+        }
+
+        let (verts, runs) = batcher.prepare();
+        assert_eq!(runs.len(), 1);
+        for (i, quad) in verts.chunks_exact(4).enumerate() {
+            // Bottom-left corner sits at position.x - 0.5.
+            #[allow(clippy::cast_precision_loss)]
+            let expected = i as f32 - 0.5;
+            assert!((quad[0].position[0] - expected).abs() < 1e-6);
+        }
+    }
+
+    #[test]
+    fn drops_sprites_beyond_capacity() {
+        let mut batcher = SpriteBatcher::new(2);
+        let tex = TextureId(0);
+
+        batcher.begin();
+        for _ in 0..5 {
+            batcher.draw(Sprite::new(tex, Vec2::ZERO, Vec2::ONE));
+        }
+        assert_eq!(batcher.dropped_this_frame(), 3);
+        assert_eq!(batcher.prepare().0.len(), 8);
+
+        batcher.begin();
+        assert_eq!(batcher.dropped_this_frame(), 0);
+    }
+
+    #[test]
     fn uses_u32_indices_above_16383_quads() {
         let small = SpriteBatcher::new(10_000);
         assert!(!small.uses_u32_indices());
 
         let large = SpriteBatcher::new(20_000);
-        assert!(!large.uses_u32_indices());
+        assert!(large.uses_u32_indices());
     }
 }

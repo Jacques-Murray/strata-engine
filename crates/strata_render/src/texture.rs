@@ -1,4 +1,4 @@
-/// Opaque handle identifying a GPU texture registered with [`RenderContext`].
+/// Opaque handle identifying a GPU texture registered with [`RenderContext`](crate::RenderContext).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct TextureId(pub u32);
 
@@ -9,6 +9,43 @@ pub enum SamplerFilter {
     Nearest,
     /// Smooth bilinear filtering.
     Linear,
+}
+
+/// Borrowed, tightly packed RGBA8 pixel data (`width * height * 4` bytes, row-major).
+#[derive(Debug, Clone, Copy)]
+pub struct Rgba8Image<'a> {
+    pub width: u32,
+    pub height: u32,
+    pub pixels: &'a [u8],
+}
+
+impl Rgba8Image<'_> {
+    /// Checks dimensions and buffer length so invalid data is reported as an error instead
+    /// of triggering a `wgpu` validation panic.
+    fn validate(&self, max_dimension: u32) -> Result<(), String> {
+        if self.width == 0 || self.height == 0 {
+            return Err(format!(
+                "Texture dimensions must be non-zero (got {}x{})",
+                self.width, self.height
+            ));
+        }
+        if self.width > max_dimension || self.height > max_dimension {
+            return Err(format!(
+                "Texture {}x{} exceeds the device limit of {max_dimension}px per side",
+                self.width, self.height
+            ));
+        }
+        let expected = u64::from(self.width) * u64::from(self.height) * 4;
+        if self.pixels.len() as u64 != expected {
+            return Err(format!(
+                "RGBA8 data for a {}x{} texture must be {expected} bytes (got {})",
+                self.width,
+                self.height,
+                self.pixels.len()
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// GPU texture, view, sampler, and `@group(1)` bind group.
@@ -47,18 +84,26 @@ impl Texture2D {
     }
 
     /// Uploads raw RGBA8 pixel bytes to a new GPU texture.
-    #[must_use]
+    ///
+    /// # Errors
+    /// Returns an error string if the image is empty, exceeds the device's maximum 2D texture
+    /// dimension, or `pixels` is not exactly `width * height * 4` bytes.
     pub fn from_rgba8(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         layout: &wgpu::BindGroupLayout,
         id: TextureId,
-        width: u32,
-        height: u32,
-        rgba: &[u8],
+        image: Rgba8Image<'_>,
         filter: SamplerFilter,
         label: Option<&str>,
-    ) -> Self {
+    ) -> Result<Self, String> {
+        let Rgba8Image {
+            width,
+            height,
+            pixels: rgba,
+        } = image;
+        image.validate(device.limits().max_texture_dimension_2d)?;
+
         let size = wgpu::Extent3d {
             width,
             height,
@@ -74,6 +119,7 @@ impl Texture2D {
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
+            texture_binding_view_dimension: None,
         });
 
         queue.write_texture(
@@ -125,18 +171,19 @@ impl Texture2D {
             ],
         });
 
-        Self {
+        Ok(Self {
             id,
             width,
             height,
             bind_group,
-        }
+        })
     }
 
     /// Decodes encoded image bytes (PNG/JPEG) and creates a GPU texture.
     ///
     /// # Errors
-    /// Returns an error string if image decoding fails.
+    /// Returns an error string if image decoding fails or the decoded image is invalid
+    /// (see [`Texture2D::from_rgba8`]).
     pub fn from_encoded_bytes(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
@@ -150,8 +197,55 @@ impl Texture2D {
             .map_err(|e| format!("Failed to decode image bytes: {e}"))?
             .to_rgba8();
         let (width, height) = img.dimensions();
-        Ok(Self::from_rgba8(
-            device, queue, layout, id, width, height, &img, filter, label,
-        ))
+        Self::from_rgba8(
+            device,
+            queue,
+            layout,
+            id,
+            Rgba8Image {
+                width,
+                height,
+                pixels: &img,
+            },
+            filter,
+            label,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rgba8_image_validation() {
+        let pixels = [0u8; 16];
+        let ok = Rgba8Image {
+            width: 2,
+            height: 2,
+            pixels: &pixels,
+        };
+        assert!(ok.validate(8192).is_ok());
+
+        let short = Rgba8Image {
+            width: 3,
+            height: 2,
+            pixels: &pixels,
+        };
+        assert!(short.validate(8192).is_err());
+
+        let empty = Rgba8Image {
+            width: 0,
+            height: 2,
+            pixels: &[],
+        };
+        assert!(empty.validate(8192).is_err());
+
+        let too_big = Rgba8Image {
+            width: 2,
+            height: 2,
+            pixels: &pixels,
+        };
+        assert!(too_big.validate(1).is_err());
     }
 }

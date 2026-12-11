@@ -11,8 +11,13 @@ members = [
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
-rust-version = "1.85"
+rust-version = "1.87"
 authors = ["Jacques Murray"]
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/Jacques-Murray/strata-engine"
+homepage = "https://github.com/Jacques-Murray/strata-engine"
+keywords = ["gamedev", "engine", "wgpu", "ecs", "graphics"]
+categories = ["game-engines", "rendering"]
 
 [workspace.dependencies]
 winit = "0.30"

@@ -1,0 +1,48 @@
+name: Feature request
+description: Propose a new capability or an improvement to an existing one.
+labels: ["enhancement", "triage"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem / motivation
+      description: What are you trying to do, and why is it hard or impossible today?
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed solution
+      description: What you'd like to see. API sketches are welcome.
+    validations:
+      required: true
+  - type: dropdown
+    id: phase
+    attributes:
+      label: Related roadmap phase
+      description: See the roadmap in the README and docs/SRS.md.
+      options:
+        - "Phase 1: Core loop / windowing / GPU surface"
+        - "Phase 2: 2D rendering"
+        - "Phase 3: ECS & input"
+        - "Phase 4: Physics & audio"
+        - "Phase 5: Assets, serialisation & editor"
+        - "Phase 6: 3D rendering"
+        - "Not covered by the current roadmap"
+    validations:
+      required: true
+  - type: input
+    id: srs
+    attributes:
+      label: Related SRS requirement(s)
+      placeholder: "e.g. FR-2.4, NFR-5.3"
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I'm willing to submit a pull request for this.

@@ -5,6 +5,7 @@ members = [
     "crates/strata_ecs",
     "crates/strata_input",
     "crates/strata_physics",
+    "crates/strata_audio",
     "crates/strata_render",
     "crates/strata_app",
     "examples/phase1_window",
@@ -40,6 +41,13 @@ image = { version = "0.25", default-features = false, features = [
 log = "0.4"
 env_logger = "0.11"
 gilrs = "0.11"
+kira = { version = "0.12", default-features = false, features = [
+    "cpal",
+    "wav",
+    "pcm",
+    "ogg",
+    "vorbis",
+] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

@@ -9,7 +9,7 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 - **Report bugs** with the [bug report template](https://github.com/Jacques-Murray/strata-engine/issues/new?template=bug_report.yml). Include your OS, GPU, backend and logs.
 - **Suggest features** with the [feature request template](https://github.com/Jacques-Murray/strata-engine/issues/new?template=feature_request.yml). Say which SRS phase or requirement the feature relates to, if any.
 - **Improve documentation:** rustdoc comments, the README, or clarifications to the [SRS](docs/SRS.md).
-- **Add tests**, especially for the headless crates (`strata_core`, `strata_ecs`, `strata_input`, and later `strata_physics`), which target ≥ 80 % line coverage.
+- **Add tests**, especially for the headless crates (`strata_core`, `strata_ecs`, `strata_input` and `strata_physics`), which target ≥ 80 % line coverage.
 - **Implement features** from the current or next phase of the [roadmap](README.md#roadmap).
 
 For anything bigger than a small fix, **open an issue first** so we can agree on the approach. Strata follows a written specification, and a quick discussion avoids work that conflicts with it.

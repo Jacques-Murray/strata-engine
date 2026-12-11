@@ -16,6 +16,14 @@
 //! [`InputPhase::Fixed`] during fixed ticks, so `JustPressed` is seen exactly once per tick
 //! sequence, FR-3.4), [`FrameTime`], [`FixedTime`], [`Camera2D`], [`SpriteQueue`],
 //! [`ClearColor`] and [`AppExit`].
+//!
+//! Event buffers registered with [`World::add_event`] are advanced by the runner: a new tick
+//! window before each fixed tick, and cleared at the end of each frame (see
+//! [`Events`](strata_ecs::Events)).
+//!
+//! With the `physics` feature, [`EcsApp::add_physics`] adds the `strata_physics` step to
+//! `FixedUpdate`. With the `audio` feature, [`EcsApp::add_audio`] adds an
+//! [`AudioEngine`](strata_audio::AudioEngine) and runs positional audio in `Last`.
 
 use crate::platform::{Gamepads, apply_window_event};
 use crate::runtime::Runtime;
@@ -29,6 +37,9 @@ use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::window::WindowId;
+
+/// Longest frame the simulation advances by, matching [`strata_core::Clock`]'s default.
+const MAX_FRAME_DELTA: Duration = Duration::from_millis(250);
 
 /// Per-frame (variable-rate) timing.
 #[derive(Debug, Clone, Copy, Default)]
@@ -194,6 +205,7 @@ pub struct EcsApp {
     init_hooks: Vec<InitHook>,
     gamepads: Option<Gamepads>,
     last_error: Option<SystemError>,
+    started: bool,
 }
 
 impl EcsApp {
@@ -223,6 +235,7 @@ impl EcsApp {
             init_hooks: Vec::new(),
             gamepads: None,
             last_error: None,
+            started: false,
         })
     }
 
@@ -260,6 +273,57 @@ impl EcsApp {
         self
     }
 
+    /// Adds 2D physics: inserts [`PhysicsSettings`](strata_physics::PhysicsSettings) (with
+    /// the app's fixed step), [`PhysicsWorld`](strata_physics::PhysicsWorld) and
+    /// [`Events<CollisionEvent>`](strata_physics::CollisionEvent), and registers
+    /// [`physics_step`](strata_physics::physics_step) in [`Stage::FixedUpdate`].
+    ///
+    /// Systems run in registration order, so `FixedUpdate` systems added before this call see
+    /// positions before the step (e.g. to set velocities from input), and those added after it
+    /// see the step's results and collision events. Change the settings (gravity, solver
+    /// iterations) through the resource.
+    ///
+    /// # Errors
+    /// Never fails in practice; returns the [`SystemError`] of registration for uniformity.
+    #[cfg(feature = "physics")]
+    pub fn add_physics(&mut self) -> Result<&mut Self, SystemError> {
+        let step = self.runtime.timestep.step_duration().as_secs_f32();
+        strata_physics::init(&mut self.world, strata_physics::PhysicsSettings::new(step));
+        self.add_system(Stage::FixedUpdate, strata_physics::physics_step)
+    }
+
+    /// Adds audio: inserts an [`AudioEngine`](strata_audio::AudioEngine) on the default output
+    /// device (or the null backend, with a warning, if none is available, FR-4.7) unless one
+    /// is already present, and registers [`update_audio`](strata_audio::update_audio) in
+    /// [`Stage::Last`]. Insert `AudioEngine::null()` first to force silence.
+    ///
+    /// # Errors
+    /// Never fails in practice; returns the [`SystemError`] of registration for uniformity.
+    #[cfg(feature = "audio")]
+    pub fn add_audio(&mut self) -> Result<&mut Self, SystemError> {
+        if !self.world.contains_resource::<strata_audio::AudioEngine>() {
+            self.world.insert_resource(strata_audio::AudioEngine::new());
+        }
+        self.add_system(Stage::Last, strata_audio::update_audio)
+    }
+
+    /// Runs one frame of the simulation without a window or GPU: every stage but drawing.
+    /// The first call runs [`Stage::Startup`] ([`EcsApp::on_init`] hooks are skipped, since
+    /// they need the GPU). Input comes only from what systems or the caller put in
+    /// [`InputState`].
+    ///
+    /// Use it for tests, replays and servers. `frame_delta` is clamped like a real frame
+    /// (250 ms).
+    pub fn update(&mut self, frame_delta: Duration) {
+        if !self.started {
+            self.started = true;
+            self.world.insert_resource(self.runtime.camera.clone());
+            let result = self.schedule.run_stage(Stage::Startup, &mut self.world);
+            self.report(result);
+        }
+        self.simulate(frame_delta.min(MAX_FRAME_DELTA));
+    }
+
     /// Starts the blocking OS event loop.
     ///
     /// # Errors
@@ -289,6 +353,7 @@ impl EcsApp {
     }
 
     fn start(&mut self) {
+        self.started = true;
         if let Some(gamepads) = Gamepads::new() {
             if let Some(input) = self.world.resource_mut::<InputState>() {
                 gamepads.register_connected(input);
@@ -319,6 +384,25 @@ impl EcsApp {
         }
 
         let frame_dt = self.runtime.clock.tick();
+        self.simulate(frame_dt);
+
+        let clear = self
+            .world
+            .resource::<ClearColor>()
+            .map_or_else(ClearColor::default, |c| *c);
+        self.runtime.render(clear.0);
+
+        if self
+            .world
+            .resource::<AppExit>()
+            .is_some_and(|e| e.is_requested())
+        {
+            event_loop.exit();
+        }
+    }
+
+    /// Runs every stage for one frame and hands the draw data to the runtime.
+    fn simulate(&mut self, frame_dt: Duration) {
         if let Some(time) = self.world.resource_mut::<FrameTime>() {
             time.advance(frame_dt);
         }
@@ -335,6 +419,7 @@ impl EcsApp {
             .runtime
             .timestep
             .accumulate_and_step(frame_dt, |fixed_dt| {
+                world.begin_event_tick();
                 if let Some(time) = world.resource_mut::<FixedTime>() {
                     time.ticks += 1;
                     time.elapsed += fixed_dt;
@@ -372,20 +457,7 @@ impl EcsApp {
         if let Some(input) = self.world.resource_mut::<InputState>() {
             input.end_frame();
         }
-
-        let clear = self
-            .world
-            .resource::<ClearColor>()
-            .map_or_else(ClearColor::default, |c| *c);
-        self.runtime.render(clear.0);
-
-        if self
-            .world
-            .resource::<AppExit>()
-            .is_some_and(|e| e.is_requested())
-        {
-            event_loop.exit();
-        }
+        self.world.end_event_frame();
     }
 }
 

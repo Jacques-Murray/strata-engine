@@ -20,11 +20,17 @@ wgpu = { workspace = true }
 pollster = { workspace = true }
 log = { workspace = true }
 gilrs = { workspace = true, optional = true }
+strata_physics = { workspace = true, optional = true }
+strata_audio = { workspace = true, optional = true }
 
 [features]
 default = []
 ## ECS runner (`EcsApp`) with keyboard, mouse and gamepad input.
 ecs = ["dep:strata_ecs", "dep:strata_input", "dep:gilrs"]
+## 2D rigid-body physics (`EcsApp::add_physics`).
+physics = ["ecs", "dep:strata_physics"]
+## Sound effects, music and positional audio (`EcsApp::add_audio`).
+audio = ["ecs", "dep:strata_audio"]
 
 [lints]
 workspace = true

@@ -16,6 +16,7 @@
 | 1.1 | 2026-12-10 | Resolved contradictions (unsafe policy vs. ECS, determinism, depth/stencil, Z-sort vs. batching, allocation budget vs. egui); aligned FR-1.5 / NFR-5.4 with the current wgpu surface API; added gamepad, audio backend, reflection/type registry, crate dependency graph, and web-target scope; pinned edition. |
 | 1.2 | 2026-12-11 | Verified against the pinned crates: MSRV raised to 1.87 (required by `wgpu` 31); FR-2.2 / FR-6.1 updated to the `glam` 0.34 `camera` projection API; FR-1.3 updated for the renderer-generic `GameLogic`; FR-2.4 / FR-2.5 clarified (static index buffer, deterministic sort with submission-order tie-break); §2.2.1 dependency graph aligned with the windowing/image needs of `strata_render` and `strata_app`; added §1.4.1 package version table (checked against Context7); document formatting repaired. |
 | 1.3 | 2026-12-11 | Phase 3: locked `gilrs` at 0.11.2 in §1.4.1. |
+| 1.4 | 2026-12-11 | Phase 4: locked `kira` at 0.12.6 in §1.4.1; `cpal` is now a transitive dependency of `kira`. |
 
 ---
 
@@ -82,9 +83,9 @@ Versions below were checked on 2026-12-11 against the [Context7](https://context
 | `log` | Phase 1 | 0.4.35 | 0.4.35 | |
 | `env_logger` | Phase 1 | 0.11.13 | 0.11.12 | Context7 lags. |
 | `gilrs` | Phase 3 | 0.11.2 | not versioned | Independent of `winit`; MSRV 1.84. Optional dependency of `strata_app` behind the `ecs` feature. Linux needs `libudev`. |
-| `kira` | Phase 4 | — | 0.12.6 | Preferred audio backend. |
-| `rodio` | Phase 4 | — | 0.23.0 | Alternative audio backend. |
-| `cpal` | Phase 4 | — | 0.18.2 | Only if `rodio` is chosen (transitive). |
+| `kira` | Phase 4 | 0.12.6 | 0.12.6 | Audio backend. No declared MSRV; builds on 1.87. Default features off: `cpal`, `wav`, `pcm`, `ogg`, `vorbis`. Linux needs ALSA (`libasound2`). |
+| `rodio` | Phase 4 | — | 0.23.0 | Alternative audio backend (not used: `kira` was chosen). |
+| `cpal` | Phase 4 | transitive | 0.18.2 | Pulled in by `kira`'s `cpal` feature. |
 | `serde` | Phase 5 | — | 1.0.229 | `derive` feature. |
 | `ron` | Phase 5 | — | 0.12.3 | |
 | `egui` / `egui-wgpu` / `egui-winit` | Phase 5 | — | 0.37.0 | The `egui-wgpu` release must target the same `wgpu` major as the engine; verify at Phase 5 and align versions. |

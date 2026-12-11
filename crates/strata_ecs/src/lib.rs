@@ -50,6 +50,7 @@
 
 mod entity;
 mod error;
+mod events;
 mod query;
 mod schedule;
 mod storage;
@@ -58,6 +59,7 @@ mod world;
 
 pub use entity::Entity;
 pub use error::{EcsError, SystemError};
+pub use events::Events;
 pub use query::{
     EntityFetch, FetchItem, Query, QueryData, QueryFetch, QueryItem, ReadFetch, ReadOnlyFetch,
     WriteFetch,

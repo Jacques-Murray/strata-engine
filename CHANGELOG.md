@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Phase 4: 2D physics and positional audio** (`strata_physics`, `strata_audio`)
+  - `strata_physics`: `RigidBody` (dynamic, kinematic, static; mass, velocity, acceleration, gravity scale, linear damping) integrated with semi-implicit Euler, and `Collider` (boxes and circles; restitution, friction, layers and masks, sensors).
+  - Sweep-and-prune broad phase with pairs sorted by `(Entity, Entity)`; narrow-phase contacts; sequential impulses with accumulated clamping, friction and a restitution pass; speculative contacts so fast bodies stop at surfaces.
+  - `CollisionEvent`s (`Started`, `Persisting`, `Ended`) with normal, point, depth and impulse; `PhysicsWorld::raycast` returning the closest `RayHit`.
+  - `strata_audio`: `AudioEngine` over `kira` with concurrent sound effects, looping background music with crossfades, and volume, pitch and panning control. It loads WAV and Ogg Vorbis, or raw samples.
+  - `AudioListener` and `AudioEmitter` components with `spatialize` (distance attenuation and stereo panning for 2D and 3D positions), plus a null backend used automatically when no output device exists.
+  - `strata_ecs::Events<T>`: event buffers with per-tick and per-frame windows, maintained by the runner (`World::add_event`).
+  - `strata_core::Transform2D`, shared by physics, audio and games.
+  - `strata_app` features `physics` (`EcsApp::add_physics`) and `audio` (`EcsApp::add_audio`), and `EcsApp::update` for running frames without a window.
+  - `phase4_physics_audio` example: a platformer arena with raining props, impact sounds panned around the player, a humming positional emitter and music. Its test replays recorded input at 30, 60 and 144 FPS and checks the physics state is bit-identical after 900 ticks.
 - **Phase 3: Entity Component System and input** (`strata_ecs`, `strata_input`)
   - `strata_ecs`: generational `Entity` handles, `SparseSet<T>` component columns keyed by `TypeId`, resources, and deferred `Commands`. It has no dependencies and no `unsafe`: columns sit behind `RefCell`.
   - Typed queries (`Query<(Entity, &A, &mut B)>`) with `for_each`, `get`, `count` and a read-only `iter`. The smallest column drives iteration.
@@ -39,7 +49,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - `EngineApp` logs a window or renderer initialisation failure and exits cleanly instead of panicking.
-- CI installs `libudev-dev` and extends the headless dependency check to `strata_ecs` and `strata_input`.
+- CI installs `libudev-dev` and `libasound2-dev`, and extends the headless dependency check to `strata_ecs`, `strata_input` and `strata_physics`.
 - Removed the redundant `homepage` package field, which duplicated `repository`.
 
 ### Fixed

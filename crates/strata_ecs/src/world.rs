@@ -1,5 +1,6 @@
 use crate::entity::{Entities, Entity};
 use crate::error::EcsError;
+use crate::events::{self, EventBoundary, Events};
 use crate::query::{Query, QueryData};
 use crate::storage::{Column, SparseSet};
 use std::any::{Any, TypeId, type_name};
@@ -86,7 +87,10 @@ pub struct World {
     column_ids: HashMap<TypeId, usize>,
     resources: HashMap<TypeId, RefCell<Box<dyn Any>>>,
     commands: RefCell<CommandQueue>,
+    event_types: Vec<(TypeId, EventAdvanceFn)>,
 }
+
+type EventAdvanceFn = fn(&mut World, EventBoundary);
 
 impl Default for World {
     fn default() -> Self {
@@ -104,6 +108,7 @@ impl World {
             column_ids: HashMap::new(),
             resources: HashMap::new(),
             commands: RefCell::new(CommandQueue::default()),
+            event_types: Vec::new(),
         }
     }
 
@@ -325,6 +330,37 @@ impl World {
                 type_name: type_name::<R>(),
             }
         })
+    }
+
+    // ------------------------------------------------------------------ events
+
+    /// Registers event type `T`: inserts an empty [`Events<T>`] resource (if absent) and lets
+    /// [`World::begin_event_tick`] and [`World::end_event_frame`] maintain it.
+    pub fn add_event<T: Resource>(&mut self) {
+        let id = TypeId::of::<T>();
+        if !self.event_types.iter().any(|(t, _)| *t == id) {
+            self.event_types.push((id, events::advance::<T>));
+        }
+        if !self.contains_resource::<Events<T>>() {
+            self.insert_resource(Events::<T>::new());
+        }
+    }
+
+    /// Starts a fixed tick for every registered event type (see [`Events::this_tick`]).
+    pub fn begin_event_tick(&mut self) {
+        self.advance_events(EventBoundary::Tick);
+    }
+
+    /// Ends the frame for every registered event type, dropping their events.
+    pub fn end_event_frame(&mut self) {
+        self.advance_events(EventBoundary::Frame);
+    }
+
+    fn advance_events(&mut self, boundary: EventBoundary) {
+        for i in 0..self.event_types.len() {
+            let advance = self.event_types[i].1;
+            advance(self, boundary);
+        }
     }
 
     // ---------------------------------------------------------------- commands

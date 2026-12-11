@@ -68,10 +68,13 @@ impl<T> HandleInner<T> {
         self.slot.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Stores a load result. Returns whether this was a reload (a value existed before).
-    pub(crate) fn finish(&self, result: Result<T, String>) -> bool {
+    /// Stores a load result and wakes waiters. `announce` runs first, while the slot is still
+    /// locked, with whether this was a reload (a value existed before), so whatever it
+    /// records is visible to anyone who observes the new state.
+    pub(crate) fn finish(&self, result: Result<T, String>, announce: impl FnOnce(bool)) {
         let mut slot = self.slot();
         let had_value = slot.value.is_some();
+        announce(had_value);
         match result {
             Ok(value) => {
                 slot.value = Some(Arc::new(value));
@@ -82,7 +85,6 @@ impl<T> HandleInner<T> {
         }
         drop(slot);
         self.ready.notify_all();
-        had_value
     }
 }
 

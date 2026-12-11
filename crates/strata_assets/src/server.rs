@@ -136,15 +136,18 @@ fn load_job<T: Send + Sync + 'static>(
         if let AssetEventKind::Failed(message) = &kind {
             log::warn!("failed to load asset `{}`: {message}", inner.path.display());
         }
-        let reloaded = inner.finish(result);
-        let kind = match kind {
-            AssetEventKind::Loaded if reloaded => AssetEventKind::Modified,
-            other => other,
-        };
-        core.events().push(AssetEvent {
-            id: inner.id,
-            path: inner.path.clone(),
-            kind,
+        // The event is recorded before the new state becomes visible, so code that sees the
+        // handle loaded (e.g. after `Handle::wait`) also finds the event in `poll_events`.
+        inner.finish(result, |reloaded| {
+            let kind = match kind {
+                AssetEventKind::Loaded if reloaded => AssetEventKind::Modified,
+                other => other,
+            };
+            core.events().push(AssetEvent {
+                id: inner.id,
+                path: inner.path.clone(),
+                kind,
+            });
         });
     })
 }

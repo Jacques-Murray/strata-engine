@@ -7,8 +7,8 @@
 
 use crate::entity::Entity;
 use std::fmt;
-use strata_core::Transform2D;
-use strata_core::math::{Vec2, Vec3, Vec4};
+use strata_core::math::{Quat, Vec2, Vec3, Vec4};
+use strata_core::{Transform2D, Transform3D};
 
 /// A dynamically typed value: the common shape of every reflected component.
 ///
@@ -370,6 +370,8 @@ macro_rules! reflect_vector {
 reflect_vector!(Vec2, 2, Vec2::from_array, to_array);
 reflect_vector!(Vec3, 3, Vec3::from_array, to_array);
 reflect_vector!(Vec4, 4, Vec4::from_array, to_array);
+// `[x, y, z, w]`, exactly as stored; not normalised, so values round-trip.
+reflect_vector!(Quat, 4, Quat::from_array, to_array);
 
 impl Reflect for Transform2D {
     fn to_value(&self) -> Value {
@@ -383,6 +385,24 @@ impl Reflect for Transform2D {
     fn from_value(value: &Value) -> Result<Self, ReflectError> {
         Ok(Self {
             position: field(value, "position")?,
+            rotation: field(value, "rotation")?,
+            scale: field(value, "scale")?,
+        })
+    }
+}
+
+impl Reflect for Transform3D {
+    fn to_value(&self) -> Value {
+        Value::Map(vec![
+            ("translation".into(), self.translation.to_value()),
+            ("rotation".into(), self.rotation.to_value()),
+            ("scale".into(), self.scale.to_value()),
+        ])
+    }
+
+    fn from_value(value: &Value) -> Result<Self, ReflectError> {
+        Ok(Self {
+            translation: field(value, "translation")?,
             rotation: field(value, "rotation")?,
             scale: field(value, "scale")?,
         })
@@ -415,6 +435,12 @@ mod tests {
         round_trip([0.5f32; 4]);
         round_trip(Vec2::new(1.0, -2.0));
         round_trip(Vec3::new(1.0, 2.0, 3.0));
+        round_trip(Quat::from_xyzw(0.0, 0.6, 0.0, 0.8));
+        round_trip(
+            Transform3D::from_xyz(1.0, -2.0, 3.5)
+                .with_rotation(Quat::from_rotation_y(0.5))
+                .with_scale(Vec3::new(1.0, 2.0, 0.5)),
+        );
         round_trip(Vec4::ONE);
         round_trip(
             Transform2D::from_xy(3.0, 4.0)

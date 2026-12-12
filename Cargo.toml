@@ -16,6 +16,7 @@ members = [
     "examples/phase3_ecs_input",
     "examples/phase4_physics_audio",
     "examples/phase5_editor",
+    "examples/phase6_3d_scene",
 ]
 
 [workspace.package]

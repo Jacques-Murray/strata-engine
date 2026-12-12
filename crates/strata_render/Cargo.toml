@@ -19,6 +19,7 @@ bytemuck = { workspace = true }
 image = { workspace = true }
 pollster = { workspace = true }
 log = { workspace = true }
+bevy_mikktspace = { workspace = true }
 strata_ecs = { workspace = true, optional = true }
 strata_assets = { workspace = true, optional = true }
 

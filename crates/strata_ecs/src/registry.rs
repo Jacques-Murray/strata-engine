@@ -137,12 +137,15 @@ impl TypeRegistry {
         Self::default()
     }
 
-    /// A registry with the `strata_core` types this crate knows: `Transform2D`.
+    /// A registry with the `strata_core` types this crate knows: `Transform2D` and
+    /// `Transform3D`.
     #[must_use]
     pub fn with_core_types() -> Self {
         let mut registry = Self::new();
         registry
             .register::<strata_core::Transform2D>("Transform2D")
+            .unwrap_or_else(|_| unreachable!("empty registry"))
+            .register::<strata_core::Transform3D>("Transform3D")
             .unwrap_or_else(|_| unreachable!("empty registry"));
         registry
     }
@@ -239,10 +242,10 @@ mod tests {
     fn register_and_access_by_name_and_type() {
         let mut registry = TypeRegistry::with_core_types();
         registry.register::<Health>("Health").unwrap();
-        assert_eq!(registry.len(), 2);
+        assert_eq!(registry.len(), 3);
         assert!(!registry.is_empty());
         let names: Vec<_> = registry.iter().map(TypeRegistration::name).collect();
-        assert_eq!(names, ["Transform2D", "Health"]);
+        assert_eq!(names, ["Transform2D", "Transform3D", "Health"]);
 
         let mut world = World::new();
         let e = world.spawn((Health(7), Transform2D::from_xy(1.0, 2.0)));

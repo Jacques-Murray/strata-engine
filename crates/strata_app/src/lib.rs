@@ -20,7 +20,10 @@ mod runtime;
 
 use runtime::Runtime;
 use strata_core::{GameLogic, TimestepError};
-use strata_render::{Camera2D, RenderContext, SamplerFilter, Sprite, TextureId};
+use strata_render::{
+    Camera2D, Camera3D, Material, MaterialId, MeshData, MeshDraw, MeshId, RenderContext,
+    RenderStats, SamplerFilter, Sprite, TextureId,
+};
 use winit::{
     application::ApplicationHandler,
     event::WindowEvent,
@@ -43,12 +46,18 @@ pub use strata_input;
 pub use strata_physics;
 pub use strata_render;
 
-/// Renderer frontend handed to game code: texture creation, camera control, and sprite
-/// submission, without exposing raw `wgpu` objects.
+/// Renderer frontend handed to game code: textures, meshes and materials, the 2D and 3D
+/// cameras, and sprite and mesh submission, without exposing raw `wgpu` objects.
+///
+/// Despite the name (kept for compatibility) it also draws 3D: once a 3D camera is set
+/// ([`Renderer2D::set_camera3d`]), each frame draws the queued meshes first, then the sprites
+/// on top.
 pub struct Renderer2D<'a> {
     context: &'a mut RenderContext,
     camera: &'a mut Camera2D,
     queued_sprites: &'a mut Vec<Sprite>,
+    camera3d: &'a mut Option<Camera3D>,
+    queued_meshes: &'a mut Vec<MeshDraw>,
 }
 
 impl Renderer2D<'_> {
@@ -127,6 +136,61 @@ impl Renderer2D<'_> {
     pub const fn last_draw_calls(&self) -> u32 {
         self.context.last_draw_calls()
     }
+
+    /// Draw calls and frustum-culling counts from the previous frame.
+    #[must_use]
+    pub const fn last_stats(&self) -> RenderStats {
+        self.context.last_stats()
+    }
+
+    /// Uploads a mesh and returns its id. See [`RenderContext::create_mesh`].
+    ///
+    /// # Errors
+    /// Returns an error string if the mesh is invalid.
+    pub fn create_mesh(&mut self, mesh: &MeshData) -> Result<MeshId, String> {
+        self.context.create_mesh(mesh)
+    }
+
+    /// Replaces a mesh's geometry. See [`RenderContext::update_mesh`].
+    ///
+    /// # Errors
+    /// Returns an error string if `id` is unknown or the mesh is invalid.
+    pub fn update_mesh(&mut self, id: MeshId, mesh: &MeshData) -> Result<(), String> {
+        self.context.update_mesh(id, mesh)
+    }
+
+    /// Creates a material and returns its id.
+    ///
+    /// # Errors
+    /// Returns an error string if a texture it names does not exist.
+    pub fn create_material(&mut self, material: Material) -> Result<MaterialId, String> {
+        self.context.create_material(material)
+    }
+
+    /// Changes a material.
+    ///
+    /// # Errors
+    /// Returns an error string if `id` or a texture it names is unknown.
+    pub fn update_material(&mut self, id: MaterialId, material: Material) -> Result<(), String> {
+        self.context.update_material(id, material)
+    }
+
+    /// Turns on 3D drawing with `camera` (resized to the window). Replaces any 3D camera.
+    pub fn set_camera3d(&mut self, mut camera: Camera3D) {
+        let size = self.context.surface_size();
+        camera.resize(size.width, size.height);
+        *self.camera3d = Some(camera);
+    }
+
+    /// The 3D camera, if 3D drawing is on.
+    pub const fn camera3d_mut(&mut self) -> Option<&mut Camera3D> {
+        self.camera3d.as_mut()
+    }
+
+    /// Queues a mesh for this frame. Meshes are only drawn while a 3D camera is set.
+    pub fn draw_mesh(&mut self, draw: MeshDraw) {
+        self.queued_meshes.push(draw);
+    }
 }
 
 /// Configuration options for launching the engine.
@@ -186,6 +250,7 @@ impl<G: for<'a> GameLogic<Renderer2D<'a>>> EngineApp<G> {
 
         // Retains capacity across frames (NFR-5.3).
         self.runtime.queued_sprites.clear();
+        self.runtime.queued_meshes.clear();
         let Some(mut renderer) = self.runtime.renderer() else {
             return;
         };

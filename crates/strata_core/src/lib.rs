@@ -4,8 +4,10 @@ use std::fmt;
 use std::time::{Duration, Instant};
 
 mod transform;
+mod transform3d;
 
 pub use transform::Transform2D;
+pub use transform3d::Transform3D;
 
 /// Re-exported linear algebra primitives for engine-wide consistency.
 pub mod math {

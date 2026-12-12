@@ -1,10 +1,12 @@
-//! State shared by every runner: window, GPU context, frame clock, fixed timestep, camera and
-//! the per-frame sprite list.
+//! State shared by every runner: window, GPU context, frame clock, fixed timestep, cameras and
+//! the per-frame sprite and mesh lists.
 
 use crate::{EngineConfig, Renderer2D};
 use std::sync::Arc;
 use strata_core::{Clock, FixedTimestep, TimestepError};
-use strata_render::{Camera2D, FrameOverlay, RenderContext, Sprite, SpriteBatcher};
+use strata_render::{
+    Camera2D, Camera3D, FrameOverlay, MeshDraw, RenderContext, Scene3D, Sprite, SpriteBatcher,
+};
 use winit::dpi::PhysicalSize;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
@@ -19,6 +21,10 @@ pub struct Runtime {
     pub camera: Camera2D,
     /// Sprites to draw this frame. Capacity is retained across frames (NFR-5.3).
     pub queued_sprites: Vec<Sprite>,
+    /// The 3D camera; while `None`, no 3D pass is drawn.
+    pub camera3d: Option<Camera3D>,
+    /// Meshes to draw this frame. Capacity is retained across frames.
+    pub queued_meshes: Vec<MeshDraw>,
     window: Option<Arc<Window>>,
     renderer: Option<RenderContext>,
 }
@@ -33,6 +39,8 @@ impl Runtime {
             // Real dimensions are applied once the window exists.
             camera: Camera2D::new(1, 1),
             queued_sprites: Vec::with_capacity(INITIAL_SPRITE_CAPACITY),
+            camera3d: None,
+            queued_meshes: Vec::new(),
             window: None,
             renderer: None,
         })
@@ -58,6 +66,9 @@ impl Runtime {
 
         let size = renderer.surface_size();
         self.camera.resize(size.width, size.height);
+        if let Some(camera) = self.camera3d.as_mut() {
+            camera.resize(size.width, size.height);
+        }
         self.window = Some(window);
         self.renderer = Some(renderer);
         // Don't count initialization time as the first frame's delta.
@@ -71,6 +82,8 @@ impl Runtime {
             context: self.renderer.as_mut()?,
             camera: &mut self.camera,
             queued_sprites: &mut self.queued_sprites,
+            camera3d: &mut self.camera3d,
+            queued_meshes: &mut self.queued_meshes,
         })
     }
 
@@ -88,19 +101,28 @@ impl Runtime {
 
     pub fn resize(&mut self, size: PhysicalSize<u32>) {
         self.camera.resize(size.width, size.height);
+        if let Some(camera) = self.camera3d.as_mut() {
+            camera.resize(size.width, size.height);
+        }
         if let Some(renderer) = self.renderer.as_mut() {
             renderer.resize(size);
         }
     }
 
-    /// Draws `queued_sprites` with `camera` over `clear_color`, then `overlay` on top.
+    /// Draws `queued_meshes` seen from `camera3d` (if set) over `clear_color`, then
+    /// `queued_sprites` with `camera`, then `overlay` on top.
     pub fn render(&mut self, [r, g, b, a]: [f64; 4], overlay: Option<&mut dyn FrameOverlay>) {
         let Some(renderer) = self.renderer.as_mut() else {
             return;
         };
         let sprites = &self.queued_sprites;
-        let result = renderer.render_frame_with_overlay(
+        let scene = self.camera3d.as_ref().map(|camera| Scene3D {
+            camera,
+            draws: &self.queued_meshes,
+        });
+        let result = renderer.render_scene(
             wgpu::Color { r, g, b, a },
+            scene,
             &self.camera,
             |batcher: &mut SpriteBatcher| {
                 for sprite in sprites {

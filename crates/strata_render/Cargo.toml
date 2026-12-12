@@ -26,6 +26,7 @@ gltf = { workspace = true, optional = true }
 
 [dev-dependencies]
 naga = { workspace = true }
+allocation-counter = { workspace = true }
 image = { workspace = true }
 tempfile = { workspace = true }
 

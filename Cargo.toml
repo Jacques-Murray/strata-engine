@@ -65,6 +65,11 @@ gltf = { version = "1.4", default-features = false, features = [
     "utils",
     "names",
 ] }
+# Counts heap allocations in tests (NFR-5.3) without `unsafe` in engine code: the crate
+# provides the global allocator.
+allocation-counter = "0.8"
+# Frame-time benchmarks (NFR-5.1).
+criterion = { version = "0.8", default-features = false, features = ["cargo_bench_support"] }
 # Validates the WGSL shaders in tests, without a GPU. Same version as `wgpu`'s own.
 naga = { version = "31.0", features = ["wgsl-in"] }
 # Editor only (Rust 1.95). egui: `bytemuck` to upload vertices, `default_fonts` for text.

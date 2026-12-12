@@ -25,6 +25,16 @@ strata_audio = { workspace = true, optional = true }
 strata_assets = { workspace = true, optional = true }
 strata_editor = { workspace = true, optional = true }
 
+[dev-dependencies]
+allocation-counter = { workspace = true }
+criterion = { workspace = true }
+
+# NFR-5.1: `cargo bench -p strata_app --features ecs`.
+[[bench]]
+name = "frame"
+harness = false
+required-features = ["ecs"]
+
 [features]
 default = []
 ## ECS runner (`EcsApp`) with keyboard, mouse and gamepad input.

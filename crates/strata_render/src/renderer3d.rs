@@ -1038,6 +1038,70 @@ mod tests {
         assert!(flat.normal.iter().flatten().all(|v| v.is_finite()));
     }
 
+    /// NFR-5.3: the CPU side of a frame (sprite batching; 3D culling, sorting and light
+    /// packing) allocates nothing once its buffers have grown. `allocation-counter` is this
+    /// test binary's global allocator and counts per thread.
+    #[test]
+    #[allow(clippy::cast_precision_loss)] // Small counts.
+    fn steady_cpu_frame_work_does_not_allocate() {
+        use crate::batch::{Sprite, SpriteBatcher};
+        use crate::light::{Lights, LightsUniform, PointLight};
+        use strata_core::math::Vec2;
+
+        let mut batcher = SpriteBatcher::new(10_000);
+        let sprites: Vec<Sprite> = (0..10_000)
+            .map(|i| {
+                let mut sprite =
+                    Sprite::new(TextureId(i % 7), Vec2::new(i as f32, 0.0), Vec2::splat(8.0));
+                sprite.layer = i32::try_from(i % 3).unwrap();
+                sprite.z = (i % 11) as f32;
+                sprite
+            })
+            .collect();
+        let bounds = BoundingSphere {
+            center: Vec3::ZERO,
+            radius: 1.0,
+        };
+        let draws: Vec<MeshDraw> = (0..2_000)
+            .map(|i| MeshDraw {
+                mesh: MeshId(i % 4),
+                material: MaterialId(i % 6),
+                transform: Mat4::from_translation(Vec3::new((i % 40) as f32 - 20.0, 0.0, 0.0))
+                    * Mat4::from_scale(Vec3::new(if i % 9 == 0 { -1.0 } else { 1.0 }, 1.0, 1.0)),
+            })
+            .collect();
+        let lights = Lights {
+            point: (0..40)
+                .map(|i| PointLight {
+                    position: Vec3::new(i as f32, 1.0, 0.0),
+                    ..PointLight::default()
+                })
+                .collect(),
+            ..Lights::sun()
+        };
+        let frustum = frustum();
+        let (mut visible, mut order) = (Vec::new(), Vec::new());
+        let mut frame = || {
+            batcher.begin();
+            for sprite in &sprites {
+                batcher.draw(*sprite);
+            }
+            std::hint::black_box(batcher.prepare());
+            collect_visible(&frustum, &draws, |_| Some(bounds), 6, &mut visible);
+            visible.sort_unstable_by_key(|v| (v.mirrored, v.key));
+            std::hint::black_box(LightsUniform::new(&lights, Vec3::ZERO, &mut order));
+        };
+        for _ in 0..3 {
+            frame();
+        }
+        let info = allocation_counter::measure(|| {
+            for _ in 0..10 {
+                frame();
+            }
+        });
+        assert_eq!(info.count_total, 0, "{} bytes", info.bytes_total);
+    }
+
     #[test]
     fn mirroring_transforms_are_detected() {
         assert!(!is_mirroring(&Mat4::IDENTITY));

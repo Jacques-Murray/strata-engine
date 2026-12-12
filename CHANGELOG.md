@@ -8,6 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **v1 hardening: performance requirements verified**
+  - `BENCHMARKS.md` and a `criterion` benchmark (`cargo bench -p strata_app --features ecs --bench frame`) for NFR-5.1. An ECS frame plus batching of 10,000 sprites takes about 0.88 ms on the reference machine, under the 2.0 ms budget.
+  - Allocation-counting tests for NFR-5.3. A warmed-up headless `EcsApp` frame allocates nothing, with 10,000 sprites, physics, meshes, models and lights; nor does the CPU side of the sprite batcher and the 3D pass. `allocation-counter` provides the counting allocator, so no `unsafe` is needed.
 - **Phase 6, part 2: glTF models, PBR materials and lights** (`strata_render` 3D)
   - Metallic-roughness PBR mesh shader (FR-6.4): GGX, height-correlated Smith visibility and Schlick Fresnel over Lambertian diffuse; a sky/ground ambient term with an analytic environment BRDF; Khronos PBR Neutral tone mapping. It replaces the temporary key-light shader.
   - `Material` gains `metallic`, `roughness`, `normal_scale`, `occlusion_strength` and `emissive`, with `metallic_roughness_texture`, `normal_texture`, `occlusion_texture` and `emissive_texture`, and `with_metallic_roughness`, `with_normal_map` and `with_emissive`. A material warns when a texture is in the wrong colour space.

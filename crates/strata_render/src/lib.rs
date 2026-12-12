@@ -1,6 +1,10 @@
 #![forbid(unsafe_code)]
-//! `wgpu` renderer for Strata Engine: surface management, the 2D camera, textures and batched
-//! sprites.
+//! `wgpu` renderer for Strata Engine: surface management, textures, batched 2D sprites, and
+//! 3D meshes with a perspective camera, depth buffer and culling.
+//!
+//! A frame is drawn by [`RenderContext::render_scene`]: an optional 3D pass ([`Scene3D`]:
+//! meshes seen from a [`Camera3D`], depth-tested and frustum-culled), then the 2D sprites on
+//! top (so sprites can serve as a HUD over a 3D scene), then an optional [`FrameOverlay`].
 //!
 //! Cargo features:
 //!
@@ -12,14 +16,22 @@
 
 pub mod batch;
 pub mod camera;
+pub mod camera3d;
 #[cfg(feature = "assets")]
 mod gpu_assets;
+pub mod mesh;
 mod overlay;
+mod renderer3d;
 pub mod texture;
 
 pub use batch::{DrawRun, Sprite, SpriteBatcher, UvRect, Vertex2D};
 pub use camera::{Camera2D, CameraGpu};
+pub use camera3d::{Camera3D, Camera3DUniform, FlyController, Frustum, OrbitController};
+pub use mesh::{BoundingSphere, MeshData, MeshError, MeshId, Vertex3D};
 pub use overlay::{FrameOverlay, OverlayTarget};
+pub use renderer3d::{
+    DEPTH_FORMAT, MESH_SHADER, Material, MaterialId, MeshDraw, RenderStats, Scene3D,
+};
 pub use texture::{Rgba8Image, SamplerFilter, Texture2D, TextureId};
 /// The `wgpu` version the renderer uses, for code that draws through [`FrameOverlay`].
 pub use wgpu;
@@ -28,7 +40,8 @@ pub use wgpu;
 /// must keep its entry points (`vs_main`, `fs_main`), vertex inputs and bind groups.
 pub const SPRITE_SHADER: &str = include_str!("sprite_2d.wgsl");
 
-/// Registers the reflectable render components ([`Sprite`] as `"Sprite"`).
+/// Registers the reflectable render components: [`Sprite`] as `"Sprite"` and [`MeshInstance`]
+/// as `"MeshInstance"`.
 ///
 /// # Errors
 /// Returns a [`RegistrationError`](strata_ecs::RegistrationError) if the name or type is
@@ -38,7 +51,19 @@ pub fn register_types(
     registry: &mut strata_ecs::TypeRegistry,
 ) -> Result<(), strata_ecs::RegistrationError> {
     registry.register::<Sprite>("Sprite")?;
+    registry.register::<MeshInstance>("MeshInstance")?;
     Ok(())
+}
+
+/// A component that draws `mesh` with `material` at the entity's `Transform3D`. Both are
+/// runtime ids, valid for the meshes and materials created in this run.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(feature = "ecs", derive(strata_ecs::Reflect))]
+pub struct MeshInstance {
+    /// The mesh to draw.
+    pub mesh: MeshId,
+    /// Its material.
+    pub material: MaterialId,
 }
 
 use std::sync::Arc;
@@ -66,7 +91,8 @@ pub struct RenderContext {
     index_buffer: wgpu::Buffer,
     index_format: wgpu::IndexFormat,
     batcher: SpriteBatcher,
-    last_draw_calls: u32,
+    renderer3d: renderer3d::Renderer3D,
+    last_stats: RenderStats,
     /// `false` until the surface has been configured successfully for the current size.
     surface_configured: bool,
     #[cfg(feature = "assets")]
@@ -139,6 +165,8 @@ impl RenderContext {
         });
 
         let (index_buffer, index_format) = Self::create_static_index_buffer(&device, &batcher);
+        let renderer3d =
+            renderer3d::Renderer3D::new(&device, &queue, config.format, [width, height])?;
 
         Ok(Self {
             instance,
@@ -157,7 +185,8 @@ impl RenderContext {
             index_buffer,
             index_format,
             batcher,
-            last_draw_calls: 0,
+            renderer3d,
+            last_stats: RenderStats::default(),
             surface_configured,
             #[cfg(feature = "assets")]
             gpu_assets: gpu_assets::GpuAssets::default(),
@@ -339,6 +368,7 @@ impl RenderContext {
             label,
         )?;
         self.textures[index] = tex;
+        self.renderer3d.textures_changed();
         Ok(())
     }
 
@@ -357,6 +387,66 @@ impl RenderContext {
         )?;
         self.sprite_pipeline = pipeline;
         Ok(())
+    }
+
+    /// Uploads a mesh and returns its id. Fill in missing normals and tangents first if the
+    /// material will need them ([`MeshData::compute_normals`],
+    /// [`MeshData::generate_tangents`]).
+    ///
+    /// # Errors
+    /// Returns an error string if the mesh is invalid ([`MeshData::validate`]).
+    pub fn create_mesh(&mut self, mesh: &MeshData) -> Result<MeshId, String> {
+        self.renderer3d.create_mesh(&self.device, mesh)
+    }
+
+    /// Replaces the geometry of mesh `id`, keeping its id.
+    ///
+    /// # Errors
+    /// Returns an error string if `id` is unknown or the mesh is invalid; the old geometry
+    /// is then kept.
+    pub fn update_mesh(&mut self, id: MeshId, mesh: &MeshData) -> Result<(), String> {
+        self.renderer3d.update_mesh(&self.device, id, mesh)
+    }
+
+    /// The object-space bounding sphere of mesh `id`.
+    #[must_use]
+    pub fn mesh_bounds(&self, id: MeshId) -> Option<BoundingSphere> {
+        self.renderer3d.mesh_bounds(id)
+    }
+
+    /// Creates a material and returns its id.
+    ///
+    /// # Errors
+    /// Returns an error string if a texture it names does not exist.
+    pub fn create_material(&mut self, material: Material) -> Result<MaterialId, String> {
+        self.renderer3d
+            .create_material(&self.device, &self.textures, material)
+    }
+
+    /// Changes material `id`; meshes using it show the change from the next frame on.
+    ///
+    /// # Errors
+    /// Returns an error string if `id` or a texture it names is unknown.
+    pub fn update_material(&mut self, id: MaterialId, material: Material) -> Result<(), String> {
+        self.renderer3d
+            .update_material(&self.device, &self.queue, &self.textures, id, material)
+    }
+
+    /// The current settings of material `id`.
+    #[must_use]
+    pub fn material(&self, id: MaterialId) -> Option<Material> {
+        self.renderer3d.material(id)
+    }
+
+    /// Recompiles the 3D mesh pipeline from `wgsl` (see [`MESH_SHADER`] for the interface it
+    /// must keep). Errors are logged with their line and column, and the previous pipeline
+    /// stays in use (NFR-5.5).
+    ///
+    /// # Errors
+    /// Returns the compilation error message if the shader or pipeline is invalid.
+    pub fn reload_mesh_shader(&mut self, wgsl: &str) -> Result<(), String> {
+        self.renderer3d
+            .reload_shader(&self.device, self.config.format, wgsl)
     }
 
     /// The GPU device, for code that renders through a [`FrameOverlay`].
@@ -386,7 +476,13 @@ impl RenderContext {
     /// Returns the number of GPU `draw_indexed` calls issued during the previous frame.
     #[must_use]
     pub const fn last_draw_calls(&self) -> u32 {
-        self.last_draw_calls
+        self.last_stats.draw_calls
+    }
+
+    /// Draw calls and culling counts from the previous frame.
+    #[must_use]
+    pub const fn last_stats(&self) -> RenderStats {
+        self.last_stats
     }
 
     /// Returns the current drawable surface dimensions in physical pixels.
@@ -402,6 +498,9 @@ impl RenderContext {
             self.config.width = new_size.width;
             self.config.height = new_size.height;
             self.reconfigure_surface();
+            // FR-6.2: the depth buffer always matches the surface.
+            self.renderer3d
+                .resize(&self.device, [new_size.width, new_size.height]);
         }
     }
 
@@ -448,6 +547,27 @@ impl RenderContext {
     pub fn render_frame_with_overlay<F>(
         &mut self,
         clear_color: wgpu::Color,
+        camera: &Camera2D,
+        draw_fn: F,
+        overlay: Option<&mut dyn FrameOverlay>,
+    ) -> Result<(), String>
+    where
+        F: FnMut(&mut SpriteBatcher),
+    {
+        self.render_scene(clear_color, None, camera, draw_fn, overlay)
+    }
+
+    /// Draws one frame: `scene` in 3D if given (cleared to `clear_color`, depth-tested,
+    /// frustum-culled, instanced), then the sprites queued by `draw_fn` with `camera` on top
+    /// (no depth test), then `overlay` in its own pass, and presents it.
+    ///
+    /// # Errors
+    /// Returns an error string if surface recovery fails.
+    #[allow(clippy::too_many_lines)] // One frame, start to present, reads best in one place.
+    pub fn render_scene<F>(
+        &mut self,
+        clear_color: wgpu::Color,
+        scene: Option<Scene3D<'_>>,
         camera: &Camera2D,
         mut draw_fn: F,
         overlay: Option<&mut dyn FrameOverlay>,
@@ -511,9 +631,24 @@ impl RenderContext {
                 label: Some("Frame Encoder"),
             });
 
+        let mut stats = RenderStats::default();
+        if let Some(scene) = &scene {
+            let (drawn, culled) =
+                self.renderer3d
+                    .prepare(&self.device, &self.queue, &self.textures, scene);
+            stats.meshes_drawn = drawn;
+            stats.meshes_culled = culled;
+            stats.draw_calls = self.renderer3d.draw(&mut encoder, &view, clear_color);
+        }
         let mut draw_calls = 0;
 
-        {
+        // Over a 3D scene the sprites draw on top of it; alone they clear the frame.
+        if scene.is_none() || !runs.is_empty() {
+            let load = if scene.is_some() {
+                wgpu::LoadOp::Load
+            } else {
+                wgpu::LoadOp::Clear(clear_color)
+            };
             let mut render_pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("Main 2D Pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -521,7 +656,7 @@ impl RenderContext {
                     resolve_target: None,
                     depth_slice: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_color),
+                        load,
                         store: wgpu::StoreOp::Store,
                     },
                 })],
@@ -551,7 +686,8 @@ impl RenderContext {
             }
         }
 
-        self.last_draw_calls = draw_calls;
+        stats.draw_calls += draw_calls;
+        self.last_stats = stats;
         if let Some(overlay) = overlay {
             overlay.draw(OverlayTarget {
                 device: &self.device,

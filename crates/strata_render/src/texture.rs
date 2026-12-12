@@ -55,6 +55,10 @@ pub struct Texture2D {
     pub width: u32,
     pub height: u32,
     pub bind_group: wgpu::BindGroup,
+    /// The view, which 3D materials bind with their own repeating sampler.
+    pub(crate) view: wgpu::TextureView,
+    /// The filter the texture was created with.
+    pub(crate) filter: SamplerFilter,
 }
 
 impl Texture2D {
@@ -177,6 +181,8 @@ impl Texture2D {
             width,
             height,
             bind_group,
+            view,
+            filter,
         })
     }
 

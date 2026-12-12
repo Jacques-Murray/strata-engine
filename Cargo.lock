@@ -2430,7 +2430,9 @@ dependencies = [
  "image",
  "log",
  "pollster",
+ "strata_assets",
  "strata_core",
+ "strata_ecs",
  "wgpu",
  "winit",
 ]

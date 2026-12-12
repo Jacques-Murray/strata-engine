@@ -48,11 +48,12 @@ Strata is a Cargo workspace of small, decoupled crates. Each subsystem (core loo
 - **No `unsafe`.** Every crate is `#![forbid(unsafe_code)]`, the ECS included: its storage uses `RefCell` and `Any` downcasts rather than raw pointers.
 - **Deterministic 2D physics.** `strata_physics` simulates dynamic, kinematic and static bodies with box and circle colliders: a sweep-and-prune broad phase, sequential impulses with friction and restitution, and speculative contacts so fast bodies stop at surfaces instead of sinking in. Collisions arrive as `Started`/`Persisting`/`Ended` events, and `raycast` finds the closest hit. A replay test runs the same input at 30, 60 and 144 FPS and checks that the state after 900 ticks is bit-identical.
 - **Sound effects, music and positional audio.** `strata_audio` plays any number of sound effects plus looping background music through [`kira`](https://crates.io/crates/kira), with volume, pitch and panning. `AudioListener` and `AudioEmitter` components attenuate and pan sounds by world position. Without an output device it falls back to a silent backend and keeps running.
-- **Assets and hot reload.** `strata_assets` loads files on background threads and hands out reference-counted `Handle<T>`s; a path loads once while any handle is alive. Text, raw bytes, PNG/JPEG images and scenes are built in, and games can register their own loaders. In debug builds a file watcher reloads changed assets; a broken edit keeps the last good value.
+- **Assets and hot reload.** `strata_assets` loads files on background threads and hands out reference-counted `Handle<T>`s; a path loads once while any handle is alive. Text, raw bytes, PNG/JPEG images and scenes are built in, and games can register their own loaders. In debug builds a file watcher reloads changed assets; a broken edit keeps the last good value. The renderer re-uploads reloaded textures under the same id and recompiles a reloaded sprite shader; a shader with errors is reported with its line and column and the previous one keeps drawing.
 - **Reflection and `.ron` scenes.** `#[derive(Reflect)]` turns a component into a dynamic `Value` and back. Registered in a `TypeRegistry` under a stable name, components can be saved to and loaded from human-readable `.ron` scenes, with entity references remapped on load.
+- **In-engine editor.** <kbd>F12</kbd> opens an `egui` overlay over the running game: a hierarchy of entities with spawn, duplicate and despawn; an inspector that edits any registered component live; and diagnostics with FPS, a frame-time graph, draw calls and the entity count. While the overlay has focus, input does not reach the game.
 - **Headless core.** `strata_core`, `strata_ecs`, `strata_input`, `strata_physics` and `strata_assets` have no dependency on `winit` or `wgpu`, so their tests run without a GPU or a display server.
 
-**Planned** (see [Roadmap](#roadmap)): an `egui` editor overlay with GPU-side texture and shader hot reload, and 3D rendering with glTF and PBR.
+**Planned** (see [Roadmap](#roadmap)): 3D rendering with glTF and PBR.
 
 ## Roadmap
 
@@ -64,7 +65,7 @@ The full specification, including every functional and non-functional requiremen
 | 2 | 2D rendering pipeline (textures, camera, batching) | `strata_render` | `phase2_sprites` | ✅ Done |
 | 3 | Entity Component System and input | `strata_ecs`, `strata_input` | `phase3_ecs_input` | ✅ Done |
 | 4 | 2D physics and positional audio | `strata_physics`, `strata_audio` | `phase4_physics_audio` | ✅ Done |
-| 5 | Assets, scene serialisation, editor UI | `strata_assets`, `strata_editor` | `phase5_editor` | 🚧 In progress |
+| 5 | Assets, scene serialisation, editor UI | `strata_assets`, `strata_editor` | `phase5_editor` | ✅ Done |
 | 6 | 3D rendering (perspective, depth, glTF, PBR) | `strata_render` (3D) | `phase6_3d_scene` | Planned |
 
 A phase is complete only when its acceptance criteria ([SRS §6](docs/SRS.md#6-verification--acceptance-criteria)) pass.
@@ -75,7 +76,7 @@ A phase is complete only when its acceptance criteria ([SRS §6](docs/SRS.md#6-v
 
 ### Prerequisites
 
-- **Rust 1.87 or newer** (the MSRV, set by `wgpu` 31), installed via [rustup](https://rustup.rs).
+- **Rust 1.87 or newer** (the MSRV, set by `wgpu` 31), installed via [rustup](https://rustup.rs). The editor overlay (`strata_editor`, `strata_app`'s `editor` feature and `phase5_editor`) needs **Rust 1.95**, because `egui` 0.38 does.
 - **A GPU and driver** that support Vulkan 1.1+, DirectX 12 or Metal. Software rasterisers (Mesa `lavapipe`/`llvmpipe`) work too, slowly.
 
 Platform-specific system packages:
@@ -154,6 +155,12 @@ cargo run -p phase3_ecs_input --release
 # Phase 4: bouncing balls and crates with impact sounds panned around the player.
 cargo run -p phase4_physics_audio --release
 cargo run -p phase4_physics_audio --release -- --null-audio   # force silence
+
+# Phase 5: a level loaded from a .ron scene, hot-reloaded textures, shader and level,
+# and the F12 editor overlay. Debug build, so the asset watcher runs.
+cargo run -p phase5_editor
+cargo run -p phase5_editor -- --editor        # start with the editor open
+cargo run -p phase5_editor -- --poll-assets   # poll for file changes (see Troubleshooting)
 ```
 
 Phase 3 controls:
@@ -181,6 +188,19 @@ Phase 4 controls:
 
 Impacts are louder the harder they hit, and they are panned and attenuated relative to the player, who carries the `AudioListener`. The glowing orb hums through a looping `AudioEmitter`: walk past it to hear it move from one ear to the other.
 
+Phase 5 controls:
+
+| Input | Action |
+| :--- | :--- |
+| <kbd>F12</kbd> | Open or close the editor overlay |
+| <kbd>F5</kbd> | Save the world to `assets/scenes/saved.ron` |
+| <kbd>F9</kbd> | Replace the level with `assets/scenes/saved.ron` |
+| <kbd>A</kbd>/<kbd>D</kbd> or left/right arrows, <kbd>Space</kbd> | Run, jump |
+| Left click | Drop a crate at the cursor |
+| <kbd>Esc</kbd> | Quit |
+
+In the editor, select the player (or any entity) in the Hierarchy and drag a `Transform2D` value in the Inspector: the sprite moves in the same frame. While the demo runs, edit and save files under [`examples/phase5_editor/assets`](examples/phase5_editor/assets): a texture in `textures/`, the sprite shader `shaders/sprite.wgsl` (try a mistake: it is reported and the old shader keeps drawing), or the level `scenes/level.ron`, which respawns.
+
 Logging uses [`env_logger`](https://docs.rs/env_logger) with `info` as the default level. Adjust it with `RUST_LOG`:
 
 ```sh
@@ -193,6 +213,7 @@ RUST_LOG=info,wgpu_core=warn,wgpu_hal=warn cargo run -p phase2_sprites   # quiet
 | Symptom | Fix |
 | :--- | :--- |
 | Under WSLg, the window intermittently fails to appear | Wayland under WSLg can be unreliable. Force X11 with `WAYLAND_DISPLAY= cargo run -p phase1_window`. |
+| Hot reload does nothing when files change | Some file systems never report changes: a Windows drive seen from WSL (`/mnt/c`, or a Dev Container bind mount of one), network shares. Poll instead with `AssetServer::poll_for_changes` (`--poll-assets` in `phase5_editor`). |
 | `No suitable GPU adapter found` | Check that a Vulkan driver is installed (`vulkaninfo --summary`). In containers, `mesa-vulkan-drivers` provides the `lavapipe` software fallback. |
 | Very low frame rate in the container | You are probably on `lavapipe` (CPU rendering). Pass the host GPU through (`/dev/dri`) or run natively. |
 
@@ -352,6 +373,45 @@ fn setup(app: &mut EcsApp, bonk_sound: SoundId) -> Result<(), SystemError> {
 
 Systems registered in `FixedUpdate` before `add_physics` run before each step (set velocities there), and those registered after it see the step's results. `Events::this_tick` gives fixed-tick systems only the current tick's events, so they stay deterministic. `Events::this_frame` gives frame systems everything sent during the frame, so a frame that ran several ticks misses nothing. `EcsApp::update(frame_delta)` runs a frame without a window, for tests and replays.
 
+### Assets, scenes and the editor
+
+Enable the `assets` and `editor` features (the editor needs Rust 1.95), and add `strata_ecs` as a direct dependency for `#[derive(Reflect)]`:
+
+```rust
+use strata_app::ecs::{EcsApp, engine_type_registry};
+use strata_app::strata_assets::{AssetServer, Scene};
+use strata_app::strata_render::SamplerFilter;
+use strata_ecs::{Reflect, TypeRegistry};
+
+#[derive(Debug, Clone, Reflect)]
+struct Health {
+    current: u32,
+    max: u32,
+}
+
+fn setup(app: &mut EcsApp) -> Result<(), Box<dyn std::error::Error>> {
+    // Registered components are saved in scenes and editable in the inspector.
+    let mut registry: TypeRegistry = engine_type_registry(); // Transform2D, Sprite, physics
+    registry.register::<Health>("Health")?;
+    app.world_mut().insert_resource(registry);
+
+    app.add_assets("assets")?; // AssetServer, hot reload in debug builds, AssetEvents
+    app.add_editor(); // F12 overlay
+
+    let server = app.world().resource::<AssetServer>().map(|s| s.clone()).ok_or("no server")?;
+    let level = server.load::<Scene>("scenes/level.ron")?;
+    app.world_mut().insert_resource(level); // a system spawns it once loaded
+    app.on_init(move |_world, renderer| {
+        // Ids are returned at once; the pixels arrive when decoded and on every reload.
+        let _player = renderer.load_texture(&server, "textures/player.png", SamplerFilter::Nearest);
+        let _ = renderer.load_sprite_shader(&server, "shaders/sprite.wgsl");
+    });
+    Ok(())
+}
+```
+
+Once the handle is loaded, `level.get()` gives the `Scene`; `scene.spawn_into(world, &registry)` spawns it with entity references remapped, and `Scene::from_world(world, &registry).to_ron()` saves the current world. [`phase5_editor`](examples/phase5_editor/src/main.rs) does both, and respawns the level whenever its file changes.
+
 ### Frame lifecycle
 
 ```text
@@ -383,16 +443,16 @@ strata-engine/
 │   ├── strata_physics/     Rigid bodies, colliders, contacts, raycasts (no GPU)
 │   ├── strata_audio/       kira-backed sound effects, music, positional audio, null backend
 │   ├── strata_assets/      Asset server, handles, hot reload, .ron scenes (no GPU)
-│   ├── strata_render/      wgpu context, swapchain, WGSL shaders, Camera2D, textures, batching
-│   └── strata_app/         winit runner, Renderer2D, EcsApp + gilrs (features `ecs`, `physics`, `audio`, `assets`)
+│   ├── strata_render/      wgpu context, swapchain, WGSL shaders, Camera2D, textures, batching, GPU hot reload
+│   ├── strata_editor/      egui overlay: hierarchy, inspector, diagnostics (Rust 1.95)
+│   └── strata_app/         winit runner, Renderer2D, EcsApp + gilrs (features `ecs`, `physics`, `audio`, `assets`, `editor`)
 └── examples/
     ├── phase1_window/
     ├── phase2_sprites/
     ├── phase3_ecs_input/
-    └── phase4_physics_audio/
+    ├── phase4_physics_audio/
+    └── phase5_editor/
 ```
-
-Later phases add `strata_editor` ([SRS §2.2](docs/SRS.md#22-architectural-design--crate-topology)).
 
 ### Crate responsibilities
 
@@ -405,8 +465,9 @@ Later phases add `strata_editor` ([SRS §2.2](docs/SRS.md#22-architectural-desig
 | [`strata_physics`](crates/strata_physics) | Deterministic 2D rigid-body simulation run as an ECS system. | `RigidBody`, `Collider`, `PhysicsWorld`, `CollisionEvent`, `RayHit` |
 | [`strata_audio`](crates/strata_audio) | Sound playback and spatialization over `kira`, with a null backend. | `AudioEngine`, `AudioEmitter`, `AudioListener`, `PlaySettings` |
 | [`strata_assets`](crates/strata_assets) | Background asset loading with reference-counted handles, hot reload, and `.ron` scenes. | `AssetServer`, `Handle`, `AssetEvent`, `Scene`, `Image`, `Text` |
-| [`strata_render`](crates/strata_render) | GPU device and surface lifetime, the sprite pipeline and WGSL shaders. | `RenderContext`, `Camera2D`, `SpriteBatcher`, `Sprite`, `Texture2D` |
-| [`strata_app`](crates/strata_app) | OS event loop, wiring of the fixed timestep, and the renderer frontend handed to games. With the `ecs` feature, translates OS and `gilrs` events into `InputState` and drives the ECS schedule; `physics` and `audio` plug in Phase 4, `assets` in Phase 5. | `EngineApp`, `EngineConfig`, `Renderer2D`, `EcsApp` |
+| [`strata_render`](crates/strata_render) | GPU device and surface lifetime, the sprite pipeline and WGSL shaders. With the `assets` feature, textures and the sprite shader load through `strata_assets` and reload on the GPU; `FrameOverlay` lets the editor draw over the scene. | `RenderContext`, `Camera2D`, `SpriteBatcher`, `Sprite`, `Texture2D`, `FrameOverlay` |
+| [`strata_editor`](crates/strata_editor) | The F12 editor overlay, with its own `egui` renderer on the engine's `wgpu`. | `Editor`, `FrameStats` |
+| [`strata_app`](crates/strata_app) | OS event loop, wiring of the fixed timestep, and the renderer frontend handed to games. With the `ecs` feature, translates OS and `gilrs` events into `InputState` and drives the ECS schedule; `physics` and `audio` plug in Phase 4, `assets` and `editor` in Phase 5. | `EngineApp`, `EngineConfig`, `Renderer2D`, `EcsApp` |
 
 ### Dependency graph
 
@@ -420,11 +481,15 @@ strata_physics → strata_core, strata_ecs           (no winit, no wgpu)
 strata_audio   → strata_core, strata_ecs (+ kira)
 strata_assets  → strata_core, strata_ecs (+ serde, ron, image, notify)   (no winit, no wgpu)
 strata_render  → strata_core (+ wgpu, winit, image, bytemuck, pollster)
+                 + strata_ecs                       (feature `ecs`)
+                 + strata_assets                    (feature `assets`)
+strata_editor  → strata_render, strata_ecs (+ egui, egui-winit)
 strata_app     → strata_core, strata_render (+ winit, wgpu, pollster)
                  + strata_ecs, strata_input, gilrs  (feature `ecs`)
                  + strata_physics                   (feature `physics`)
                  + strata_audio                     (feature `audio`)
                  + strata_assets                    (feature `assets`)
+                 + strata_editor                    (feature `editor`)
 ```
 
 `GameLogic<R>` is generic over the renderer frontend `R`, which keeps `strata_core` free of graphics types: `strata_app` supplies `Renderer2D` as `R`.
@@ -447,7 +512,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 ```
 
-Clippy runs with `all` and `pedantic` enabled at the workspace level. CI also runs the tests on Linux, Windows and macOS, builds the rustdoc with warnings as errors, checks the build on the MSRV (1.87), and verifies that the headless crates never depend on `winit` or `wgpu`. Planned quality gates include ≥ 80 % line coverage for headless crates (`cargo llvm-cov`).
+Clippy runs with `all` and `pedantic` enabled at the workspace level. CI also runs the tests on Linux, Windows and macOS, builds the rustdoc with warnings as errors, checks the build on the MSRV (1.87, without the editor) and the editor on Rust 1.95, and verifies that the headless crates never depend on `winit` or `wgpu`. Planned quality gates include ≥ 80 % line coverage for headless crates (`cargo llvm-cov`).
 
 ### Pinned dependency versions
 
@@ -463,6 +528,7 @@ Clippy runs with `all` and `pedantic` enabled at the workspace level. CI also ru
 | `serde` / `ron` | 1.0 / 0.12 | `.ron` scene files |
 | `notify` | 8.2 | Asset hot reload; optional (`strata_assets`' default `hot-reload` feature) |
 | `syn` | 2.0 | `#[derive(Reflect)]` |
+| `egui` / `egui-winit` | 0.38 | Editor overlay; needs Rust 1.95. Drawn by the editor's own renderer, since `egui-wgpu` targets `wgpu` 30 |
 
 The full table, including dependencies planned for later phases, is in [SRS §1.4.1](docs/SRS.md#141-package-versions). `Cargo.lock` is committed.
 

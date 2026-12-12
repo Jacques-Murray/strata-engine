@@ -18,6 +18,7 @@
 | 1.3 | 2026-12-11 | Phase 3: locked `gilrs` at 0.11.2 in §1.4.1. |
 | 1.4 | 2026-12-11 | Phase 4: locked `kira` at 0.12.6 in §1.4.1; `cpal` is now a transitive dependency of `kira`. |
 | 1.5 | 2026-12-11 | Phase 5 (assets and scenes): FR-5.4 reworded: the registry stores value-conversion and component-access functions over a dynamic `Value`, and `serde` is used only at the file layer in `strata_assets`; `#[derive(Reflect)]` replaces the separate `Inspect` trait. §2.2.1 adds `strata_ecs_macros` and the external dependencies of `strata_assets`. Locked `serde`, `ron`, `notify`, `syn`, `quote` and `proc-macro2` in §1.4.1. Recorded the `egui` decision: 0.38 targets `wgpu` 30 and Rust 1.95, so the editor uses its own `egui` renderer on `wgpu` 31 and is the only part of the engine that needs Rust 1.95. |
+| 1.6 | 2026-12-12 | Phase 5 (editor and GPU hot reload): locked `egui` and `egui-winit` at 0.38.0 in §1.4.1. FR-5.5 names the editor's own renderer in place of `egui-wgpu`. FR-5.2 adds a polling watcher for file systems that do not report changes. NFR-5.5 takes the line and column from the shader's compilation info. §4.1: releases of keys and buttons the game holds still reach it while the overlay has focus. |
 
 ---
 
@@ -92,7 +93,7 @@ Versions below were checked on 2026-12-11 against the [Context7](https://context
 | `notify` | Phase 5 | 8.2.1 | not versioned | Hot reload (FR-5.2), optional behind `strata_assets`' default `hot-reload` feature. 8.2.2 needs Rust 1.88, so the MSRV-aware resolver keeps 8.2.1. |
 | `syn` / `quote` / `proc-macro2` | Phase 5 | 2.0.119 / 1.0.47 / 1.0.107 | not versioned | `strata_ecs_macros` (`#[derive(Reflect)]`). |
 | `tempfile` | Phase 5 | 3.27.0 | not versioned | Dev-dependency of `strata_assets`. |
-| `egui` / `egui-winit` | Phase 5 | — | 0.37.0 | 0.38 (latest) needs Rust 1.95, and `egui-wgpu` 0.36–0.38 targets `wgpu` 30. The editor therefore uses `egui` + `egui-winit` 0.38 with its own renderer on `wgpu` 31, and only `strata_editor` (and `strata_app`'s `editor` feature) require Rust 1.95; the rest of the engine keeps MSRV 1.87. |
+| `egui` / `egui-winit` | Phase 5 | 0.38.0 / 0.38.0 | 0.37.0 | 0.38 needs Rust 1.95, and `egui-wgpu` 0.36–0.38 targets `wgpu` 30. The editor therefore uses `egui` + `egui-winit` 0.38 with its own renderer on `wgpu` 31, and only `strata_editor` (and `strata_app`'s `editor` feature) require Rust 1.95; the rest of the engine keeps MSRV 1.87. `egui` features: `default_fonts`, `bytemuck`; `egui-winit` features: `clipboard`, `wayland`, `x11`. |
 | `criterion` | NFR-5.1 | — | not versioned | Dev-dependency for benchmarks. |
 
 Versions are pinned in the workspace `Cargo.toml` (`[workspace.dependencies]`) and locked in `Cargo.lock`. Update this table whenever a dependency is added or bumped. The workspace `rust-version` shall be raised whenever a dependency upgrade raises the effective MSRV.
@@ -260,10 +261,10 @@ Provides asynchronous asset loading, scene persistence, a component type registr
 #### 3.5.2 Functional Requirements
 
 - **FR-5.1 (Typed Asset Handles):** `AssetServer` shall return lightweight, cloneable `Handle<T>` IDs backed by reference-counted storage, preventing duplicate disk reads of identical textures, audio clips, or shaders.
-- **FR-5.2 (Hot-Reloading, native debug builds only):** Monitor the `assets/` directory and automatically reload modified WGSL shaders and textures without restarting the engine. A shader that fails to compile on reload keeps the previous pipeline active (see NFR-5.5).
+- **FR-5.2 (Hot-Reloading, native debug builds only):** Monitor the `assets/` directory and automatically reload modified WGSL shaders and textures without restarting the engine. A shader that fails to compile on reload keeps the previous pipeline active (see NFR-5.5). Change notifications come from the operating system; for file systems that do not deliver them (a Windows drive seen from WSL, network shares), a polling watcher compares modification times instead.
 - **FR-5.3 (Scene Serialization):** Serialize and deserialize ECS `World` entities and their registered components to/from human-readable `.ron` scene files. Entity references inside components are remapped on load.
 - **FR-5.4 (Type Registry & Reflection):** `TypeRegistry` (in `strata_ecs`) shall let a component type register a stable name together with functions that read the component from an entity as a dynamic `Value` tree and build it from one (insert, has, remove). Types implement the `Reflect` trait, derived with `#[derive(Reflect)]` from the `strata_ecs_macros` proc-macro crate or written by hand for types with invariants. The same `Value` serves scene files (FR-5.3) and field inspection (FR-5.5); `serde` is used only where values become text, in `strata_assets`, so `strata_ecs` stays free of serialization dependencies. Only registered components are saved by FR-5.3 or editable in FR-5.5.
-- **FR-5.5 (In-Engine Editor Overlay):** Integrate `egui` (`egui-wgpu` + `egui-winit`) to render docked/floating panels for:
+- **FR-5.5 (In-Engine Editor Overlay):** Integrate `egui` (`egui-winit` for input, drawn by the editor's own `wgpu` renderer; see §1.4.1) to render docked/floating panels for:
   - **Scene Hierarchy:** Tree view of active entities with spawn/despawn controls.
   - **Component Inspector:** Live editing of `Transform`, `Sprite`, `RigidBody`, and any registered component's fields.
   - **Diagnostics:** Real-time frame time graph (ms), FPS counter, draw call count, and active entity count.
@@ -289,7 +290,7 @@ Extends the rendering pipeline from 2D orthographic quads to full 3D perspective
 ### 4.1 User Interfaces
 
 - **Runtime Viewport:** Native OS window displaying hardware-accelerated 2D/3D output at native DPI scaling.
-- **Editor Overlay (Phase 5+):** Toggleable (`F12` key) `egui` overlay rendered in a dedicated render pass atop the scene framebuffer. While the overlay has keyboard/mouse focus, input is not forwarded to game `InputState`.
+- **Editor Overlay (Phase 5+):** Toggleable (`F12` key) `egui` overlay rendered in a dedicated render pass atop the scene framebuffer. While the overlay has keyboard/mouse focus, input is not forwarded to game `InputState`, except releases of keys and buttons the game holds, so none is left stuck down.
 
 ### 4.2 Hardware Interfaces
 
@@ -314,7 +315,7 @@ Extends the rendering pipeline from 2D orthographic quads to full 3D perspective
 ### 5.2 Reliability & Fault Tolerance
 
 - **NFR-5.4 (Graceful Surface Recovery):** Every surface acquisition result is handled per the FR-1.5 table. Outdated or suboptimal surfaces are reconfigured; lost surfaces are recreated; device loss triggers device and resource recreation. None of these terminate the process.
-- **NFR-5.5 (Shader Compilation Diagnostics):** Invalid WGSL shader code shall report clear line/column error diagnostics via `log::error!` (captured through a `wgpu` error scope around module and pipeline creation) instead of panicking. During hot-reload, the last valid pipeline remains in use.
+- **NFR-5.5 (Shader Compilation Diagnostics):** Invalid WGSL shader code shall report clear line/column error diagnostics via `log::error!` (failures are captured through a `wgpu` error scope around module and pipeline creation; the messages and their locations come from the module's compilation info) instead of panicking. During hot-reload, the last valid pipeline remains in use.
 
 ### 5.3 Maintainability & Quality Assurance
 

@@ -52,6 +52,32 @@ pub fn apply_window_event(input: &mut InputState, event: &WindowEvent) {
     }
 }
 
+/// Applies only the releases in `event` of keys and buttons the game holds. Used for events
+/// the editor overlay consumed, so a key pressed before the overlay took focus is not left
+/// stuck down.
+#[cfg(feature = "editor")]
+pub fn apply_held_release(input: &mut InputState, event: &WindowEvent) {
+    match event {
+        WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Released => {
+            if let PhysicalKey::Code(code) = event.physical_key {
+                if let Some(key) = map_key(code).filter(|&k| input.key_pressed(k)) {
+                    input.release_key(key);
+                }
+            }
+        }
+        WindowEvent::MouseInput {
+            state: ElementState::Released,
+            button,
+            ..
+        } => {
+            if let Some(button) = map_mouse_button(*button).filter(|&b| input.mouse_pressed(b)) {
+                input.release_mouse_button(button);
+            }
+        }
+        _ => {}
+    }
+}
+
 const fn map_mouse_button(button: winit::event::MouseButton) -> Option<MouseButton> {
     use winit::event::MouseButton as M;
     match button {

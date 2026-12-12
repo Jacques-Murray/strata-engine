@@ -9,6 +9,7 @@ members = [
     "crates/strata_audio",
     "crates/strata_assets",
     "crates/strata_render",
+    "crates/strata_editor",
     "crates/strata_app",
     "examples/phase1_window",
     "examples/phase2_sprites",
@@ -35,6 +36,7 @@ strata_physics = { path = "crates/strata_physics" }
 strata_audio = { path = "crates/strata_audio" }
 strata_assets = { path = "crates/strata_assets" }
 strata_render = { path = "crates/strata_render" }
+strata_editor = { path = "crates/strata_editor" }
 strata_app = { path = "crates/strata_app" }
 winit = "0.30"
 wgpu = "31.0"
@@ -52,6 +54,17 @@ serde = { version = "1.0", features = ["derive"] }
 ron = "0.12"
 notify = "8.2"
 tempfile = "3"
+# Editor only (Rust 1.95). egui: `bytemuck` to upload vertices, `default_fonts` for text.
+# egui-winit: clipboard and both Linux window systems; no opening links in a browser.
+egui = { version = "0.38", default-features = false, features = [
+    "bytemuck",
+    "default_fonts",
+] }
+egui-winit = { version = "0.38", default-features = false, features = [
+    "clipboard",
+    "wayland",
+    "x11",
+] }
 kira = { version = "0.12", default-features = false, features = [
     "cpal",
     "wav",

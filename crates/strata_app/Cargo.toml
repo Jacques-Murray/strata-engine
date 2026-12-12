@@ -23,17 +23,21 @@ gilrs = { workspace = true, optional = true }
 strata_physics = { workspace = true, optional = true }
 strata_audio = { workspace = true, optional = true }
 strata_assets = { workspace = true, optional = true }
+strata_editor = { workspace = true, optional = true }
 
 [features]
 default = []
 ## ECS runner (`EcsApp`) with keyboard, mouse and gamepad input.
-ecs = ["dep:strata_ecs", "dep:strata_input", "dep:gilrs"]
+ecs = ["dep:strata_ecs", "dep:strata_input", "dep:gilrs", "strata_render/ecs"]
 ## 2D rigid-body physics (`EcsApp::add_physics`).
 physics = ["ecs", "dep:strata_physics"]
 ## Sound effects, music and positional audio (`EcsApp::add_audio`).
 audio = ["ecs", "dep:strata_audio"]
 ## Asset loading, hot reload and scenes (`EcsApp::add_assets`).
-assets = ["ecs", "dep:strata_assets"]
+assets = ["ecs", "dep:strata_assets", "strata_render/assets"]
+## The F12 editor overlay (`EcsApp::add_editor`). Needs Rust 1.95, unlike the rest of the
+## engine.
+editor = ["ecs", "dep:strata_editor"]
 
 [lints]
 workspace = true

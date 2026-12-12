@@ -38,3 +38,6 @@ Thumbs.db
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Written by phase5_editor (F5)
+examples/phase5_editor/assets/scenes/saved.ron

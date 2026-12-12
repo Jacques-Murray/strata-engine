@@ -1,0 +1,4 @@
+# Scene files and shaders are compared byte for byte by tests and hot reload; keep them LF
+# on every platform, whatever core.autocrlf says.
+*.ron  text eol=lf
+*.wgsl text eol=lf

@@ -303,6 +303,10 @@ fn scenes_round_trip_through_ron_with_remapped_references() {
     let text = scene.to_ron().unwrap();
     assert!(text.contains("\"$entity\": 0"), "{text}");
     assert!(text.contains("\"$entity\": -1"), "{text}");
+    assert!(
+        !text.contains('\r'),
+        "scene files use \\n line endings on every platform"
+    );
     let parsed = Scene::from_ron(&text).unwrap();
     assert_eq!(parsed, scene);
     assert_eq!(parsed.to_ron().unwrap(), text, "saving is deterministic");

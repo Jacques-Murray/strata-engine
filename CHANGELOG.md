@@ -8,6 +8,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Phase 6, part 1: 3D camera, depth, meshes and culling** (`strata_render` 3D)
+  - `strata_core::Transform3D` (translation, rotation quaternion, scale) with `matrix`, `looking_at`, `from_matrix` and `mul_transform`. It implements `Reflect` and is registered by `TypeRegistry::with_core_types`; `Quat` implements `Reflect` as `[x, y, z, w]`.
+  - `Camera3D`: right-handed perspective projection with `0..1` depth (FR-6.1), `look_at`, `screen_ray`, `world_to_screen` and `frustum`. `OrbitController` (rotate, zoom, pan that keeps the point under the cursor) and `FlyController` (look, move along the view) take plain input deltas.
+  - `MeshData`: positions, normals, uvs, tangents and `u32` indices, with validation, bounding spheres, smooth normals, `MikkTSpace` tangents (glTF handedness) and `cuboid`, `uv_sphere` and `plane` primitives.
+  - A 3D pass before the sprites: a `Depth32Float` buffer recreated on resize, `CompareFunction::Less` with depth writes (FR-6.2), back-face culling of counter-clockwise faces, bounding-sphere frustum culling on the CPU (FR-6.5), and draws sorted by material and mesh into instanced calls. Per-frame buffers keep their capacity.
+  - `RenderContext::render_scene`, `create_mesh`, `update_mesh`, `create_material`, `update_material`, `reload_mesh_shader` and `last_stats` (draw calls, meshes drawn and culled); `Material` (base colour and texture, sampled with repeat addressing), `MeshDraw`, `Scene3D`, `MESH_SHADER`. A temporary lighting model (one key light and a sky/ground ambient) stands in until PBR and lights arrive.
+  - `MeshInstance` component (`Reflect`, registered as `"MeshInstance"`), and `EcsApp::add_3d`, which inserts a `Camera3D` resource and a `MeshQueue` and queues every entity with a `Transform3D` and a `MeshInstance`. `Renderer2D` gains `set_camera3d`, `camera3d_mut`, `create_mesh`, `update_mesh`, `create_material`, `update_material`, `draw_mesh` and `last_stats`.
+  - The editor's Diagnostics panel shows how many meshes were drawn and culled.
+  - `phase6_3d_scene` example (Rust 1.95, for the editor): a textured ground, a spinning crate and a field of about 570 instanced props, with orbit and fly cameras.
 - **Phase 5, part 2: editor overlay and GPU hot reload** (`strata_editor`)
   - `strata_editor` (Rust 1.95): an `F12` `egui` overlay drawn by its own `wgpu` 31 renderer in a render pass after the scene. Hierarchy (entities by `Name`, with spawn, duplicate and despawn), Inspector (every registered component edited live through its `Value`), and Diagnostics (FPS, frame time with a 240-frame graph, draw calls, entity count).
   - `strata_app` `editor` feature: `EcsApp::add_editor` and `EcsApp::set_editor_open`. While the overlay has keyboard or mouse focus, input does not reach `InputState`, except releases of held keys and buttons.
@@ -64,6 +73,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- `RenderContext::last_draw_calls` counts 3D draws too; `strata_editor::FrameStats` gains `meshes_drawn` and `meshes_culled`.
+- CI checks `phase6_3d_scene` with the editor crates on Rust 1.95, and excludes it from the 1.87 MSRV check.
 - Shader compilation errors give the line and column from the module's compilation info, not only "parsing error" (NFR-5.5).
 - `f32` values are reflected as the `f64` with the same shortest decimal form, so scenes store `0.6` rather than `0.6000000238418579`; scene files keep each component field on one line.
 - The asset watcher counts a new modification time as a content change.

@@ -1,8 +1,8 @@
 # Software Requirements Specification (SRS)
 
 **Project:** Strata Engine
-**Document Version:** 1.2
-**Date:** December 11, 2026
+**Document Version:** 1.7
+**Date:** December 12, 2026
 **Author:** Jacques Murray
 **Status:** Baseline Architecture & Phased Specification
 
@@ -19,6 +19,7 @@
 | 1.4 | 2026-12-11 | Phase 4: locked `kira` at 0.12.6 in §1.4.1; `cpal` is now a transitive dependency of `kira`. |
 | 1.5 | 2026-12-11 | Phase 5 (assets and scenes): FR-5.4 reworded: the registry stores value-conversion and component-access functions over a dynamic `Value`, and `serde` is used only at the file layer in `strata_assets`; `#[derive(Reflect)]` replaces the separate `Inspect` trait. §2.2.1 adds `strata_ecs_macros` and the external dependencies of `strata_assets`. Locked `serde`, `ron`, `notify`, `syn`, `quote` and `proc-macro2` in §1.4.1. Recorded the `egui` decision: 0.38 targets `wgpu` 30 and Rust 1.95, so the editor uses its own `egui` renderer on `wgpu` 31 and is the only part of the engine that needs Rust 1.95. |
 | 1.6 | 2026-12-12 | Phase 5 (editor and GPU hot reload): locked `egui` and `egui-winit` at 0.38.0 in §1.4.1. FR-5.5 names the editor's own renderer in place of `egui-wgpu`. FR-5.2 adds a polling watcher for file systems that do not report changes. NFR-5.5 takes the line and column from the shader's compilation info. §4.1: releases of keys and buttons the game holds still reach it while the overlay has focus. |
+| 1.7 | 2026-12-12 | Phase 6 (3D core): locked `bevy_mikktspace` 1.0.0 in §1.4.1 for FR-6.3 tangents (`mikktspace` 0.3 needs `glam` 0.15 or `nalgebra` 0.26); §2.2.1 adds it to `strata_render`. FR-6.1 notes the controllers take plain input deltas; FR-6.3 fixes the tangent handedness to glTF's; FR-6.5 adds instanced drawing of draws sorted by material and mesh. |
 
 ---
 
@@ -94,6 +95,7 @@ Versions below were checked on 2026-12-11 against the [Context7](https://context
 | `syn` / `quote` / `proc-macro2` | Phase 5 | 2.0.119 / 1.0.47 / 1.0.107 | not versioned | `strata_ecs_macros` (`#[derive(Reflect)]`). |
 | `tempfile` | Phase 5 | 3.27.0 | not versioned | Dev-dependency of `strata_assets`. |
 | `egui` / `egui-winit` | Phase 5 | 0.38.0 / 0.38.0 | 0.37.0 | 0.38 needs Rust 1.95, and `egui-wgpu` 0.36–0.38 targets `wgpu` 30. The editor therefore uses `egui` + `egui-winit` 0.38 with its own renderer on `wgpu` 31, and only `strata_editor` (and `strata_app`'s `editor` feature) require Rust 1.95; the rest of the engine keeps MSRV 1.87. `egui` features: `default_fonts`, `bytemuck`; `egui-winit` features: `clipboard`, `wayland`, `x11`. |
+| `bevy_mikktspace` | Phase 6 | 1.0.0 | — (checked on crates.io) | `MikkTSpace` tangent generation (FR-6.3). Pure Rust, `#![forbid(unsafe_code)]`, no dependencies; MSRV 1.85; Zlib AND (MIT OR Apache-2.0). Chosen over `mikktspace` 0.3, which needs `glam` 0.15 or `nalgebra` 0.26. |
 | `criterion` | NFR-5.1 | — | not versioned | Dev-dependency for benchmarks. |
 
 Versions are pinned in the workspace `Cargo.toml` (`[workspace.dependencies]`) and locked in `Cargo.lock`. Update this table whenever a dependency is added or bumped. The workspace `rust-version` shall be raised whenever a dependency upgrade raises the effective MSRV.
@@ -144,7 +146,7 @@ strata_input     → strata_core                               # own KeyCode/Mou
 strata_physics   → strata_core, strata_ecs
 strata_audio     → strata_core, strata_ecs (+ audio backend)
 strata_assets    → strata_core, strata_ecs (+ serde, ron, image, notify)   # no winit, no wgpu
-strata_render    → strata_core, strata_ecs, strata_assets (+ wgpu, winit, image, bytemuck, pollster)
+strata_render    → strata_core, strata_ecs, strata_assets (+ wgpu, winit, image, bytemuck, pollster, bevy_mikktspace)
 strata_editor    → strata_render, strata_ecs, strata_input (+ egui)
 strata_app       → strata_core, strata_render, strata_input (+ winit, wgpu, gilrs, pollster)
                    optional features: "ecs", "physics", "audio", "assets", "editor"
@@ -277,11 +279,11 @@ Extends the rendering pipeline from 2D orthographic quads to full 3D perspective
 
 #### 3.6.2 Functional Requirements
 
-- **FR-6.1 (Perspective Camera):** `Camera3D` shall generate a right-handed perspective projection matrix with `0..1` depth (with `glam` 0.34: `glam::camera::rh::proj::directx::perspective`) with configurable vertical FOV, near/far clip planes, and first-person/orbit camera controllers.
+- **FR-6.1 (Perspective Camera):** `Camera3D` shall generate a right-handed perspective projection matrix with `0..1` depth (with `glam` 0.34: `glam::camera::rh::proj::directx::perspective`) with configurable vertical FOV, near/far clip planes, and first-person/orbit camera controllers. The controllers take plain input deltas (mouse movement, scroll lines, a movement direction), so `strata_render` stays independent of `strata_input`.
 - **FR-6.2 (Depth Buffer):** Allocate a screen-sized `TextureFormat::Depth32Float` attachment recreated on window resize, configured with `CompareFunction::Less` and depth write enabled. Stencil is not required in v1; if later needed, switch to `Depth24PlusStencil8`.
-- **FR-6.3 (3D Mesh & glTF Loader):** Parse `.gltf` and `.glb` assets into GPU vertex/index buffers (`position`, `normal`, `tangent`, `uv`) and hierarchical scene nodes. Missing tangents are generated (MikkTSpace).
+- **FR-6.3 (3D Mesh & glTF Loader):** Parse `.gltf` and `.glb` assets into GPU vertex/index buffers (`position`, `normal`, `tangent`, `uv`) and hierarchical scene nodes. Missing tangents are generated (MikkTSpace) with glTF's handedness: `w · cross(normal, tangent)` points up the image (along −v).
 - **FR-6.4 (Lighting & Materials):** Implement a metallic-roughness PBR WGSL shader (Blinn-Phong acceptable as an interim milestone) supporting directional lights, point lights, albedo maps, normal maps, and metallic/roughness parameters.
-- **FR-6.5 (Back-Face Culling & Frustum Culling):** Enable hardware back-face culling (`CullMode::Back`, `FrontFace::Ccw`) and CPU bounding-sphere frustum culling prior to draw call submission.
+- **FR-6.5 (Back-Face Culling & Frustum Culling):** Enable hardware back-face culling (`CullMode::Back`, `FrontFace::Ccw`) and CPU bounding-sphere frustum culling prior to draw call submission. Visible draws are sorted by material and mesh, and each run of equal pairs is one instanced draw call.
 
 ---
 

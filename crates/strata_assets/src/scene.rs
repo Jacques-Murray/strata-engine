@@ -217,7 +217,11 @@ impl Scene {
                 })
                 .collect(),
         };
-        let config = ron::ser::PrettyConfig::new().indentor("    ".to_owned());
+        // One line per component field; values nested deeper (vectors, enum payloads) stay
+        // on that line.
+        let config = ron::ser::PrettyConfig::new()
+            .indentor("    ".to_owned())
+            .depth_limit(5);
         ron::ser::to_string_pretty(&file, config).map_err(|e| SceneError::Format(e.to_string()))
     }
 

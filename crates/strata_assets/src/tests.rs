@@ -202,6 +202,30 @@ fn watcher_reloads_changed_files() {
     );
 }
 
+#[cfg(all(feature = "hot-reload", debug_assertions))]
+#[test]
+fn polling_watcher_reloads_changed_files() {
+    let dir = tempfile::tempdir().unwrap();
+    write(dir.path(), "live/shader.wgsl", "one");
+    let server = AssetServer::with_workers(dir.path(), 1);
+    let handle = server.load::<Text>("live/shader.wgsl").unwrap();
+    assert_eq!(handle.wait(WAIT), LoadState::Loaded);
+    assert!(server.poll_for_changes(Duration::from_millis(20)).unwrap());
+    // Let the first scan record the current modification time.
+    std::thread::sleep(Duration::from_millis(100));
+
+    write(dir.path(), "live/shader.wgsl", "two");
+    // Modification times are compared in whole seconds; a later second marks the edit.
+    std::fs::File::options()
+        .write(true)
+        .open(dir.path().join("live/shader.wgsl"))
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() + Duration::from_secs(2))
+        .unwrap();
+    wait_until(|| handle.get().is_some_and(|t| t.0 == "two"));
+    assert_eq!(handle.version(), 2);
+}
+
 // ------------------------------------------------------------------ scenes
 
 #[derive(Debug, Clone, PartialEq, Reflect)]

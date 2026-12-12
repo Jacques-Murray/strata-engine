@@ -268,7 +268,13 @@ impl Reflect for f64 {
 
 impl Reflect for f32 {
     fn to_value(&self) -> Value {
-        Value::Float(f64::from(*self))
+        // The f64 with the same shortest decimal form, so `0.6_f32` is stored as `0.6` rather
+        // than `0.6000000238418579`. Converting back to f32 gives the original bits.
+        Value::Float(
+            self.to_string()
+                .parse()
+                .unwrap_or_else(|_| f64::from(*self)),
+        )
     }
 
     fn from_value(value: &Value) -> Result<Self, ReflectError> {
@@ -415,6 +421,19 @@ mod tests {
                 .with_rotation(0.25)
                 .with_scale(Vec2::splat(2.0)),
         );
+    }
+
+    #[test]
+    fn f32_values_keep_their_short_decimal_form() {
+        assert_eq!(0.6_f32.to_value(), Value::Float(0.6));
+        for x in [0.6_f32, 1.0e-7, f32::MAX, -3.25, 1.0 / 3.0] {
+            assert_eq!(
+                f32::from_value(&x.to_value()).unwrap().to_bits(),
+                x.to_bits()
+            );
+        }
+        assert!(f32::from_value(&f32::NAN.to_value()).unwrap().is_nan());
+        assert_eq!(f32::INFINITY.to_value(), Value::Float(f64::INFINITY));
     }
 
     #[test]

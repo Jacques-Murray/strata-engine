@@ -8,6 +8,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Phase 6, part 2: glTF models, PBR materials and lights** (`strata_render` 3D)
+  - Metallic-roughness PBR mesh shader (FR-6.4): GGX, height-correlated Smith visibility and Schlick Fresnel over Lambertian diffuse; a sky/ground ambient term with an analytic environment BRDF; Khronos PBR Neutral tone mapping. It replaces the temporary key-light shader.
+  - `Material` gains `metallic`, `roughness`, `normal_scale`, `occlusion_strength` and `emissive`, with `metallic_roughness_texture`, `normal_texture`, `occlusion_texture` and `emissive_texture`, and `with_metallic_roughness`, `with_normal_map` and `with_emissive`. A material warns when a texture is in the wrong colour space.
+  - Lights: `DirectionalLight`, `PointLight` (inverse-square falloff, windowed to a `range`), `AmbientLight` and `Lights`; up to `MAX_DIRECTIONAL_LIGHTS` (4) and `MAX_POINT_LIGHTS` (32, the nearest to the camera) per frame. `Scene3D` has a `lights` field.
+  - Linear textures for normal and data maps: `ColorSpace`, `Texture2D::from_rgba8_in` and `RenderContext::create_linear_texture_rgba8`. `update_texture_rgba8` keeps a texture's colour space.
+  - glTF 2.0 loading behind the `gltf` feature (FR-6.3): `GltfModel::load` and `from_slice` read `.gltf` (external or data-URI buffers and images) and `.glb` into images, materials, meshes and the node hierarchy, and `world_transforms` places the nodes. Strips and fans become lists; missing normals are computed flat; missing tangents are generated for normal-mapped primitives. `RenderContext::create_model` uploads one as a `Model` of `ModelPart`s, drawn with `Model::draws`.
+  - `ModelId` and the `ModelInstance` component (`Reflect`, registered as `"ModelInstance"`); `DirectionalLight` and `PointLight` are reflected and registered too.
+  - `strata_app`: the `gltf` feature and `Renderer2D::create_model`; `Renderer2D::create_linear_texture_rgba8` and `lights_mut` (a sun until changed). `EcsApp::add_3d` also inserts `AmbientLight`, `Models` and `LightQueue`, and queues every `ModelInstance` (`queue_model_instances`) and every light component placed by its `Transform3D` (`queue_lights`).
+  - `phase6_3d_scene` draws a generated glTF model (`assets/models/beacon.glb`, rewritten with `--write-model`; a test checks it matches the generator), rows of metal and dielectric spheres from smooth to rough, a sun, lamp lights, and three coloured point lights circling the centre (<kbd>Space</kbd> pauses them).
+  - Tests validate the mesh shader with `naga` and check its uniform layouts, and render offscreen on a GPU when one is available (lavapipe will do) to check lighting, mirrored culling and normal-map handedness.
 - **Phase 6, part 1: 3D camera, depth, meshes and culling** (`strata_render` 3D)
   - `strata_core::Transform3D` (translation, rotation quaternion, scale) with `matrix`, `looking_at`, `from_matrix` and `mul_transform`. It implements `Reflect` and is registered by `TypeRegistry::with_core_types`; `Quat` implements `Reflect` as `[x, y, z, w]`.
   - `Camera3D`: right-handed perspective projection with `0..1` depth (FR-6.1), `look_at`, `screen_ray`, `world_to_screen` and `frustum`. `OrbitController` (rotate, zoom, pan that keeps the point under the cursor) and `FlyController` (look, move along the view) take plain input deltas.
@@ -73,6 +83,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Draws whose transform mirrors the mesh keep their front faces (a second pipeline with clockwise front faces) and their normal maps (the bitangent is flipped).
+- The mesh shader's interface changed for PBR: `@group(0) @binding(1)` holds the lights, and the material group has the metallic-roughness, normal, occlusion and emissive textures at bindings 3–6. A shader passed to `reload_mesh_shader` must keep the new interface (see `MESH_SHADER`).
+- CI's MSRV check includes `strata_app`'s `gltf` feature.
 - `RenderContext::last_draw_calls` counts 3D draws too; `strata_editor::FrameStats` gains `meshes_drawn` and `meshes_culled`.
 - CI checks `phase6_3d_scene` with the editor crates on Rust 1.95, and excludes it from the 1.87 MSRV check.
 - Shader compilation errors give the line and column from the module's compilation info, not only "parsing error" (NFR-5.5).

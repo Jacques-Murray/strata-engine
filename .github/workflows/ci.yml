@@ -90,7 +90,7 @@ jobs:
       # Everything but the editor, which needs a newer Rust (checked in `msrv-editor`).
       - run: >-
           cargo check --workspace --exclude strata_editor --exclude phase5_editor
-          --exclude phase6_3d_scene --all-targets --features strata_app/physics,strata_app/audio,strata_app/assets
+          --exclude phase6_3d_scene --all-targets --features strata_app/physics,strata_app/audio,strata_app/assets,strata_app/gltf
           --locked
 
   msrv-editor:

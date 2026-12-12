@@ -22,9 +22,12 @@ log = { workspace = true }
 bevy_mikktspace = { workspace = true }
 strata_ecs = { workspace = true, optional = true }
 strata_assets = { workspace = true, optional = true }
+gltf = { workspace = true, optional = true }
 
 [dev-dependencies]
 naga = { workspace = true }
+image = { workspace = true }
+tempfile = { workspace = true }
 
 [features]
 default = []
@@ -34,6 +37,8 @@ ecs = ["dep:strata_ecs"]
 ## Textures and the sprite shader loaded through `strata_assets`, reloaded on the GPU when the
 ## files change (FR-5.2).
 assets = ["ecs", "dep:strata_assets"]
+## `.gltf` and `.glb` loading (FR-6.3): `GltfModel` and `RenderContext::create_model`.
+gltf = ["dep:gltf"]
 
 [lints]
 workspace = true

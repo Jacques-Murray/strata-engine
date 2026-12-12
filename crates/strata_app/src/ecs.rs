@@ -22,10 +22,11 @@
 //! window before each fixed tick, and cleared at the end of each frame (see
 //! [`Events`](strata_ecs::Events)).
 //!
-//! [`EcsApp::add_3d`] turns on 3D drawing: [`Camera3D`] and [`AmbientLight`] resources, a
-//! [`MeshQueue`] and a [`LightQueue`], and built-in [`Stage::Render`] systems that queue every
-//! entity with a [`Transform3D`] and a [`MeshInstance`], [`DirectionalLight`] or
-//! [`PointLight`]. The meshes are drawn first, then the sprites on top.
+//! [`EcsApp::add_3d`] turns on 3D drawing: [`Camera3D`], [`AmbientLight`] and [`Models`]
+//! resources, a [`MeshQueue`] and a [`LightQueue`], and built-in [`Stage::Render`] systems
+//! that queue every entity with a [`Transform3D`] and a [`MeshInstance`], [`ModelInstance`],
+//! [`DirectionalLight`] or [`PointLight`]. The meshes are drawn first, then the sprites on
+//! top.
 //!
 //! With the `physics` feature, [`EcsApp::add_physics`] adds the `strata_physics` step to
 //! `FixedUpdate`. With the `audio` feature, [`EcsApp::add_audio`] adds an
@@ -42,10 +43,11 @@ use std::time::Duration;
 use strata_core::TimestepError;
 use strata_core::Transform3D;
 use strata_ecs::{IntoSystem, Schedule, Stage, SystemError, World};
-use strata_ecs::{Query, ResMut};
+use strata_ecs::{Query, Res, ResMut};
 use strata_input::{InputPhase, InputState};
 use strata_render::{
-    AmbientLight, Camera2D, Camera3D, DirectionalLight, MeshDraw, MeshInstance, PointLight, Sprite,
+    AmbientLight, Camera2D, Camera3D, DirectionalLight, MeshDraw, MeshInstance, Model, ModelId,
+    ModelInstance, PointLight, Sprite,
 };
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -208,6 +210,63 @@ pub fn queue_mesh_instances(
             material: instance.material,
             transform: transform.matrix(),
         });
+    });
+}
+
+/// The models [`ModelInstance`] components draw, by [`ModelId`]. Add models in an
+/// [`EcsApp::on_init`] hook (for glTF, with `Renderer2D::create_model`).
+#[derive(Debug, Default)]
+pub struct Models {
+    models: Vec<Model>,
+}
+
+impl Models {
+    /// Stores `model` and returns its id.
+    ///
+    /// # Panics
+    /// If more than `u32::MAX` models are added.
+    pub fn add(&mut self, model: Model) -> ModelId {
+        let id = ModelId(u32::try_from(self.models.len()).expect("too many models"));
+        self.models.push(model);
+        id
+    }
+
+    /// The model `id`, if it exists.
+    #[must_use]
+    pub fn get(&self, id: ModelId) -> Option<&Model> {
+        self.models.get(id.0 as usize)
+    }
+
+    /// The model `id`, to change.
+    pub fn get_mut(&mut self, id: ModelId) -> Option<&mut Model> {
+        self.models.get_mut(id.0 as usize)
+    }
+
+    /// Number of models.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.models.len()
+    }
+
+    /// Whether there are no models.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.models.is_empty()
+    }
+}
+
+/// The [`Stage::Render`] system [`EcsApp::add_3d`] adds: queues every part of every entity's
+/// [`ModelInstance`], placed by its [`Transform3D`]. Unknown model ids draw nothing.
+#[allow(clippy::needless_pass_by_value)] // System parameters are taken by value.
+pub fn queue_model_instances(
+    mut queue: ResMut<MeshQueue>,
+    models: Res<Models>,
+    mut instances: Query<(&Transform3D, &ModelInstance)>,
+) {
+    instances.for_each(|(transform, instance)| {
+        if let Some(model) = models.get(instance.model) {
+            queue.draws.extend(model.draws(transform.matrix()));
+        }
     });
 }
 
@@ -410,10 +469,11 @@ impl EcsApp {
     }
 
     /// Turns on 3D drawing: inserts a [`Camera3D`] resource (unless present; it is resized
-    /// with the window), an [`AmbientLight`] (unless present), a [`MeshQueue`] and a
-    /// [`LightQueue`], and registers [`queue_mesh_instances`] and [`queue_lights`] in
-    /// [`Stage::Render`]. Create meshes and materials in an [`EcsApp::on_init`] hook and
-    /// spawn entities with a [`Transform3D`] and a [`MeshInstance`]; light the scene with
+    /// with the window), an [`AmbientLight`] and [`Models`] (unless present), a [`MeshQueue`]
+    /// and a [`LightQueue`], and registers [`queue_mesh_instances`],
+    /// [`queue_model_instances`] and [`queue_lights`] in [`Stage::Render`]. Create meshes,
+    /// materials and models in an [`EcsApp::on_init`] hook and spawn entities with a
+    /// [`Transform3D`] and a [`MeshInstance`] or [`ModelInstance`]; light the scene with
     /// entities carrying a [`DirectionalLight`] or [`PointLight`] (with no light entities,
     /// only the ambient light shows). Remove the `Camera3D` resource to stop drawing in 3D.
     ///
@@ -432,7 +492,11 @@ impl EcsApp {
         if !self.world.contains_resource::<LightQueue>() {
             self.world.insert_resource(LightQueue::default());
         }
+        if !self.world.contains_resource::<Models>() {
+            self.world.insert_resource(Models::default());
+        }
         self.add_system(Stage::Render, queue_mesh_instances)?
+            .add_system(Stage::Render, queue_model_instances)?
             .add_system(Stage::Render, queue_lights)
     }
 
@@ -808,8 +872,8 @@ impl ApplicationHandler for EcsApp {
 
 /// The registry [`EcsApp::add_assets`] and [`EcsApp::add_editor`] insert: the engine's
 /// reflectable components (`Transform2D`, `Transform3D`, `Sprite`, `MeshInstance`,
-/// `DirectionalLight`, `PointLight`, and with the `physics` feature `RigidBody` and
-/// `Collider`).
+/// `ModelInstance`, `DirectionalLight`, `PointLight`, and with the `physics` feature
+/// `RigidBody` and `Collider`).
 #[must_use]
 pub fn engine_type_registry() -> strata_ecs::TypeRegistry {
     let mut registry = strata_ecs::TypeRegistry::with_core_types();

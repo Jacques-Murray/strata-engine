@@ -35,6 +35,8 @@ physics = ["ecs", "dep:strata_physics"]
 audio = ["ecs", "dep:strata_audio"]
 ## Asset loading, hot reload and scenes (`EcsApp::add_assets`).
 assets = ["ecs", "dep:strata_assets", "strata_render/assets"]
+## `.gltf` and `.glb` models (`Renderer2D::create_model`).
+gltf = ["strata_render/gltf"]
 ## The F12 editor overlay (`EcsApp::add_editor`). Needs Rust 1.95, unlike the rest of the
 ## engine.
 editor = ["ecs", "dep:strata_editor"]

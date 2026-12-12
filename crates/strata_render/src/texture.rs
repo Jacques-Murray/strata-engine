@@ -13,7 +13,7 @@ pub enum SamplerFilter {
 }
 
 /// How a texture's RGB values are stored.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ColorSpace {
     /// sRGB-encoded colour (`Rgba8UnormSrgb`), decoded to linear when sampled: pictures,
     /// sprites, base colour and emissive maps.

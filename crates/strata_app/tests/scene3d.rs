@@ -3,12 +3,14 @@
 
 use std::time::Duration;
 use strata_app::EngineConfig;
-use strata_app::ecs::{EcsApp, LightQueue, MeshQueue, engine_type_registry};
+use strata_app::ecs::{EcsApp, LightQueue, MeshQueue, Models, engine_type_registry};
 use strata_app::strata_ecs::{Res, ResMut, Stage};
 use strata_app::strata_render::{
-    AmbientLight, Camera3D, DirectionalLight, MaterialId, MeshId, MeshInstance, PointLight,
+    AmbientLight, BoundingSphere, Camera3D, DirectionalLight, MaterialId, MeshId, MeshInstance,
+    Model, ModelId, ModelInstance, ModelPart, PointLight,
 };
 use strata_core::Transform3D;
+use strata_core::math::Mat4;
 use strata_core::math::{Quat, Vec3};
 
 #[derive(Default)]
@@ -60,6 +62,49 @@ fn mesh_instances_are_queued_every_frame() {
     }
     assert!(app.world().resource::<MeshQueue>().unwrap().is_empty());
     assert!(app.world().resource::<Camera3D>().is_some());
+}
+
+#[test]
+fn model_instances_queue_every_part_under_their_transform() {
+    let mut app = EcsApp::new(EngineConfig::default()).unwrap();
+    app.add_3d().unwrap();
+    app.add_system(Stage::Render, record).unwrap();
+    app.world_mut().insert_resource(Seen::default());
+    let part = |mesh, x| ModelPart {
+        mesh: MeshId(mesh),
+        material: MaterialId(0),
+        transform: Mat4::from_translation(Vec3::new(x, 0.0, 0.0)),
+        bounds: BoundingSphere {
+            center: Vec3::ZERO,
+            radius: 1.0,
+        },
+        node: None,
+    };
+    let model = app
+        .world_mut()
+        .resource_mut::<Models>()
+        .unwrap()
+        .add(Model {
+            parts: vec![part(4, 1.0), part(5, -1.0)],
+        });
+    assert_eq!(model, ModelId(0));
+    app.world_mut().spawn((
+        Transform3D::from_xyz(0.0, 10.0, 0.0),
+        ModelInstance { model },
+    ));
+    // An unknown model draws nothing.
+    app.world_mut()
+        .spawn((Transform3D::IDENTITY, ModelInstance { model: ModelId(9) }));
+
+    app.update(Duration::from_millis(16));
+    let seen = &app.world().resource::<Seen>().unwrap().0;
+    assert_eq!(
+        seen[0],
+        [
+            (MeshId(4), Vec3::new(1.0, 10.0, 0.0)),
+            (MeshId(5), Vec3::new(-1.0, 10.0, 0.0))
+        ]
+    );
 }
 
 #[derive(Default)]
@@ -122,6 +167,7 @@ fn the_engine_registry_knows_the_3d_components() {
     for name in [
         "Transform3D",
         "MeshInstance",
+        "ModelInstance",
         "DirectionalLight",
         "PointLight",
     ] {

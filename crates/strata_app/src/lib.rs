@@ -185,6 +185,19 @@ impl Renderer2D<'_> {
         self.context.create_material(material)
     }
 
+    /// Uploads a loaded glTF scene and returns it as a [`Model`](strata_render::Model). See
+    /// [`RenderContext::create_model`].
+    ///
+    /// # Errors
+    /// Returns an error string if a mesh, texture or material cannot be created.
+    #[cfg(feature = "gltf")]
+    pub fn create_model(
+        &mut self,
+        model: &strata_render::GltfModel,
+    ) -> Result<strata_render::Model, String> {
+        self.context.create_model(model)
+    }
+
     /// Changes a material.
     ///
     /// # Errors

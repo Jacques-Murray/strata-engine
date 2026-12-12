@@ -17,10 +17,13 @@
 pub mod batch;
 pub mod camera;
 pub mod camera3d;
+#[cfg(feature = "gltf")]
+pub mod gltf;
 #[cfg(feature = "assets")]
 mod gpu_assets;
 pub mod light;
 pub mod mesh;
+pub mod model;
 mod overlay;
 mod renderer3d;
 pub mod texture;
@@ -28,10 +31,13 @@ pub mod texture;
 pub use batch::{DrawRun, Sprite, SpriteBatcher, UvRect, Vertex2D};
 pub use camera::{Camera2D, CameraGpu};
 pub use camera3d::{Camera3D, Camera3DUniform, FlyController, Frustum, OrbitController};
+#[cfg(feature = "gltf")]
+pub use gltf::{GltfError, GltfModel};
 pub use light::{
     AmbientLight, DirectionalLight, Lights, MAX_DIRECTIONAL_LIGHTS, MAX_POINT_LIGHTS, PointLight,
 };
 pub use mesh::{BoundingSphere, MeshData, MeshError, MeshId, Vertex3D};
+pub use model::{Model, ModelId, ModelInstance, ModelPart};
 pub use overlay::{FrameOverlay, OverlayTarget};
 pub use renderer3d::{
     DEPTH_FORMAT, MESH_SHADER, Material, MaterialId, MeshDraw, RenderStats, Scene3D,
@@ -45,8 +51,8 @@ pub use wgpu;
 pub const SPRITE_SHADER: &str = include_str!("sprite_2d.wgsl");
 
 /// Registers the reflectable render components: [`Sprite`] as `"Sprite"`, [`MeshInstance`]
-/// as `"MeshInstance"`, [`DirectionalLight`] as `"DirectionalLight"` and [`PointLight`] as
-/// `"PointLight"`.
+/// as `"MeshInstance"`, [`ModelInstance`] as `"ModelInstance"`, [`DirectionalLight`] as
+/// `"DirectionalLight"` and [`PointLight`] as `"PointLight"`.
 ///
 /// # Errors
 /// Returns a [`RegistrationError`](strata_ecs::RegistrationError) if the name or type is
@@ -57,6 +63,7 @@ pub fn register_types(
 ) -> Result<(), strata_ecs::RegistrationError> {
     registry.register::<Sprite>("Sprite")?;
     registry.register::<MeshInstance>("MeshInstance")?;
+    registry.register::<ModelInstance>("ModelInstance")?;
     registry.register::<DirectionalLight>("DirectionalLight")?;
     registry.register::<PointLight>("PointLight")?;
     Ok(())
@@ -477,6 +484,18 @@ impl RenderContext {
     #[must_use]
     pub fn material(&self, id: MaterialId) -> Option<Material> {
         self.renderer3d.material(id)
+    }
+
+    /// Uploads a loaded glTF scene (its images, materials and meshes) and returns it as a
+    /// [`Model`], its node hierarchy flattened into one part per primitive. Draw it with
+    /// [`Model::draws`].
+    ///
+    /// # Errors
+    /// Returns an error string if a mesh, texture or material cannot be created. What was
+    /// uploaded before the error stays on the GPU.
+    #[cfg(feature = "gltf")]
+    pub fn create_model(&mut self, model: &GltfModel) -> Result<Model, String> {
+        gltf::upload(self, model)
     }
 
     /// Recompiles the 3D mesh pipeline from `wgsl` (see [`MESH_SHADER`] for the interface it

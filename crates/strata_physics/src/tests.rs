@@ -461,3 +461,70 @@ fn bouncy_ball_comes_to_rest() {
     }
     assert!((position(&world, ball).y - 22.0).abs() < 0.6);
 }
+
+#[test]
+fn physics_components_reflect() {
+    use strata_ecs::{Reflect, TypeRegistry, Value};
+
+    let mut registry = TypeRegistry::with_core_types();
+    register_types(&mut registry).unwrap();
+    assert!(register_types(&mut registry).is_err());
+
+    let bodies = [
+        RigidBody::dynamic(2.5)
+            .with_velocity(Vec2::new(3.0, -1.0))
+            .with_gravity_scale(0.5)
+            .with_linear_damping(0.25),
+        RigidBody::kinematic().with_velocity(Vec2::X),
+        RigidBody::fixed(),
+    ];
+    for body in bodies {
+        let value = body.to_value();
+        assert_eq!(RigidBody::from_value(&value).unwrap(), body);
+    }
+    assert_eq!(
+        RigidBody::fixed().to_value().get("mass"),
+        Some(&Value::Option(None))
+    );
+
+    for collider in [
+        Collider::rectangle(Vec2::new(4.0, 2.0))
+            .with_layers(2, 5)
+            .sensor(),
+        Collider::circle(3.0)
+            .with_restitution(0.8)
+            .with_friction(0.1),
+    ] {
+        assert_eq!(
+            Collider::from_value(&collider.to_value()).unwrap(),
+            collider
+        );
+    }
+    assert_eq!(
+        Collider::circle(1.0).to_value().get("shape"),
+        Some(&Value::Map(vec![(
+            "Circle".into(),
+            Value::Map(vec![("radius".into(), Value::Float(1.0))])
+        )]))
+    );
+
+    // Through the registry, as scenes and the editor use it.
+    let mut world = World::new();
+    let e = world.spawn((RigidBody::dynamic(4.0), Collider::circle(2.0)));
+    let names: Vec<_> = registry
+        .components_of(&world, e)
+        .into_iter()
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, ["RigidBody", "Collider"]);
+    let mut body_value = registry.get("RigidBody").unwrap().get(&world, e).unwrap();
+    *body_value.get_mut("mass").unwrap() = Some(8.0f32).to_value();
+    registry
+        .get("RigidBody")
+        .unwrap()
+        .insert(&mut world, e, &body_value)
+        .unwrap();
+    let body = world.get::<RigidBody>(e).unwrap();
+    assert!((body.mass() - 8.0).abs() < f32::EPSILON);
+    assert!((body.inv_mass() - 0.125).abs() < f32::EPSILON);
+}

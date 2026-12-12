@@ -44,7 +44,7 @@ jobs:
         with:
           components: clippy
       - uses: Swatinem/rust-cache@v2
-      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
 
   test:
     name: Test (${{ matrix.os }})
@@ -59,7 +59,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --all-features --locked
 
   docs:
     name: Docs
@@ -71,7 +71,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
-      - run: cargo doc --workspace --no-deps --locked
+      - run: cargo doc --workspace --all-features --no-deps --locked
 
   msrv:
     name: MSRV
@@ -83,7 +83,7 @@ jobs:
         with:
           toolchain: ${{ env.MSRV }}
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check --workspace --all-targets --locked
+      - run: cargo check --workspace --all-targets --all-features --locked
 
   headless:
     name: Headless crates (SRS §2.5)
@@ -95,7 +95,7 @@ jobs:
       # a display server.
       - name: Check dependency graph
         run: |
-          for crate in strata_core strata_ecs strata_input strata_physics; do
+          for crate in strata_core strata_ecs strata_ecs_macros strata_input strata_physics strata_assets; do
             if cargo tree -p "$crate" --locked -e normal,build --prefix none | grep -E '^(winit|wgpu)'; then
               echo "::error::$crate depends on winit/wgpu, which SRS §2.2.1 forbids"
               exit 1

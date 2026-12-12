@@ -48,10 +48,15 @@
 //! # Ok::<(), strata_ecs::SystemError>(())
 //! ```
 
+// Lets `#[derive(Reflect)]`, which names `::strata_ecs`, work inside this crate too.
+extern crate self as strata_ecs;
+
 mod entity;
 mod error;
 mod events;
 mod query;
+mod reflect;
+mod registry;
 mod schedule;
 mod storage;
 mod system;
@@ -64,8 +69,12 @@ pub use query::{
     EntityFetch, FetchItem, Query, QueryData, QueryFetch, QueryItem, ReadFetch, ReadOnlyFetch,
     WriteFetch,
 };
+pub use reflect::{Reflect, ReflectError, Value, element, field};
+pub use registry::{RegistrationError, TypeRegistration, TypeRegistry};
 pub use schedule::{Schedule, Stage};
 pub use storage::SparseSet;
+/// Derives [`Reflect`]; see the trait for the value layout and `#[reflect(skip)]`.
+pub use strata_ecs_macros::Reflect;
 pub use system::{
     Access, Commands, IntoSystem, Res, ResMut, System, SystemParam, SystemParamFunction,
     SystemParamItem,

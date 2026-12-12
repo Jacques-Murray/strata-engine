@@ -22,6 +22,7 @@ log = { workspace = true }
 gilrs = { workspace = true, optional = true }
 strata_physics = { workspace = true, optional = true }
 strata_audio = { workspace = true, optional = true }
+strata_assets = { workspace = true, optional = true }
 
 [features]
 default = []
@@ -31,6 +32,8 @@ ecs = ["dep:strata_ecs", "dep:strata_input", "dep:gilrs"]
 physics = ["ecs", "dep:strata_physics"]
 ## Sound effects, music and positional audio (`EcsApp::add_audio`).
 audio = ["ecs", "dep:strata_audio"]
+## Asset loading, hot reload and scenes (`EcsApp::add_assets`).
+assets = ["ecs", "dep:strata_assets"]
 
 [lints]
 workspace = true

@@ -9,7 +9,7 @@ By taking part you agree to follow the [Code of Conduct](CODE_OF_CONDUCT.md).
 - **Report bugs** with the [bug report template](https://github.com/Jacques-Murray/strata-engine/issues/new?template=bug_report.yml). Include your OS, GPU, backend and logs.
 - **Suggest features** with the [feature request template](https://github.com/Jacques-Murray/strata-engine/issues/new?template=feature_request.yml). Say which SRS phase or requirement the feature relates to, if any.
 - **Improve documentation:** rustdoc comments, the README, or clarifications to the [SRS](docs/SRS.md).
-- **Add tests**, especially for the headless crates (`strata_core`, `strata_ecs`, `strata_input` and `strata_physics`), which target ≥ 80 % line coverage.
+- **Add tests**, especially for the headless crates (`strata_core`, `strata_ecs`, `strata_input`, `strata_physics` and `strata_assets`), which target ≥ 80 % line coverage.
 - **Implement features** from the current or next phase of the [roadmap](README.md#roadmap).
 
 For anything bigger than a small fix, **open an issue first** so we can agree on the approach. Strata follows a written specification, and a quick discussion avoids work that conflicts with it.
@@ -44,8 +44,8 @@ The [Dev Container](.devcontainer/) gives you a reproducible Linux + Vulkan envi
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
 ```
 
 CI also builds the docs with warnings denied (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`), checks the build on the MSRV (`cargo +1.87 check --workspace --all-targets`), and runs the tests on Windows and macOS.
@@ -56,7 +56,7 @@ These rules come from the [SRS](docs/SRS.md). Reviewers will check them.
 
 ### Architecture and dependencies
 
-- **Respect the dependency graph** ([SRS §2.2.1](docs/SRS.md#221-dependency-graph-normative)). In particular, `strata_core`, `strata_ecs`, `strata_input` and `strata_physics` **must not** depend on `winit` or `wgpu`. If a change seems to need a new edge between crates, raise it in an issue first.
+- **Respect the dependency graph** ([SRS §2.2.1](docs/SRS.md#221-dependency-graph-normative)). In particular, `strata_core`, `strata_ecs`, `strata_input`, `strata_physics` and `strata_assets` **must not** depend on `winit` or `wgpu`. If a change seems to need a new edge between crates, raise it in an issue first.
 - **Add dependencies through `[workspace.dependencies]`** in the root `Cargo.toml`, and reference them with `{ workspace = true }`. When you add or bump a dependency, update the version table in [SRS §1.4.1](docs/SRS.md#141-package-versions). If it raises the MSRV, update `rust-version` too.
 - **Prefer existing crates in the stack** to new ones. Every new dependency adds compile time and maintenance.
 

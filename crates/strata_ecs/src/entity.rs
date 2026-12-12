@@ -48,6 +48,15 @@ impl Entity {
     }
 }
 
+impl Entity {
+    /// A handle that never refers to a live entity. Used for dangling references, e.g. a
+    /// saved component that pointed at an entity which no longer exists.
+    pub const PLACEHOLDER: Self = Self {
+        index: u32::MAX,
+        generation: u32::MAX,
+    };
+}
+
 impl fmt::Debug for Entity {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "Entity({}v{})", self.index, self.generation)
@@ -111,6 +120,19 @@ impl Entities {
 
     pub(crate) const fn len(&self) -> usize {
         self.live_count
+    }
+
+    /// Live entities in slot order.
+    pub(crate) fn iter(&self) -> impl Iterator<Item = Entity> + '_ {
+        self.alive
+            .iter()
+            .zip(&self.generations)
+            .enumerate()
+            .filter(|(_, (alive, _))| **alive)
+            .map(|(index, (_, &generation))| {
+                // Slots are created from a u32 index, so this always fits.
+                Entity::new(u32::try_from(index).unwrap_or(u32::MAX), generation)
+            })
     }
 }
 

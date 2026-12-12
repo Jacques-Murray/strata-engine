@@ -17,7 +17,7 @@
 Strata is a Cargo workspace of small, decoupled crates. Each subsystem (core loop, rendering, input, ECS, physics, audio, assets, editor) lives in its own crate with an explicit dependency graph defined in the specification. The engine is built in **phases**, and each phase ships a runnable example binary that demonstrates and verifies what it added.
 
 > [!WARNING]
-> Strata is in **early development** (Phase 4 of 6). APIs change without notice and nothing is published to crates.io yet. Use it to learn or experiment, or contribute to it. It is not ready for production games.
+> Strata is in **early development** (Phase 5 of 6). APIs change without notice and nothing is published to crates.io yet. Use it to learn or experiment, or contribute to it. It is not ready for production games.
 
 ## Table of contents
 
@@ -48,9 +48,11 @@ Strata is a Cargo workspace of small, decoupled crates. Each subsystem (core loo
 - **No `unsafe`.** Every crate is `#![forbid(unsafe_code)]`, the ECS included: its storage uses `RefCell` and `Any` downcasts rather than raw pointers.
 - **Deterministic 2D physics.** `strata_physics` simulates dynamic, kinematic and static bodies with box and circle colliders: a sweep-and-prune broad phase, sequential impulses with friction and restitution, and speculative contacts so fast bodies stop at surfaces instead of sinking in. Collisions arrive as `Started`/`Persisting`/`Ended` events, and `raycast` finds the closest hit. A replay test runs the same input at 30, 60 and 144 FPS and checks that the state after 900 ticks is bit-identical.
 - **Sound effects, music and positional audio.** `strata_audio` plays any number of sound effects plus looping background music through [`kira`](https://crates.io/crates/kira), with volume, pitch and panning. `AudioListener` and `AudioEmitter` components attenuate and pan sounds by world position. Without an output device it falls back to a silent backend and keeps running.
-- **Headless core.** `strata_core`, `strata_ecs`, `strata_input` and `strata_physics` have no dependency on `winit` or `wgpu`, so their tests run without a GPU or a display server.
+- **Assets and hot reload.** `strata_assets` loads files on background threads and hands out reference-counted `Handle<T>`s; a path loads once while any handle is alive. Text, raw bytes, PNG/JPEG images and scenes are built in, and games can register their own loaders. In debug builds a file watcher reloads changed assets; a broken edit keeps the last good value.
+- **Reflection and `.ron` scenes.** `#[derive(Reflect)]` turns a component into a dynamic `Value` and back. Registered in a `TypeRegistry` under a stable name, components can be saved to and loaded from human-readable `.ron` scenes, with entity references remapped on load.
+- **Headless core.** `strata_core`, `strata_ecs`, `strata_input`, `strata_physics` and `strata_assets` have no dependency on `winit` or `wgpu`, so their tests run without a GPU or a display server.
 
-**Planned** (see [Roadmap](#roadmap)): an async asset server with hot-reload, `.ron` scene serialisation, an `egui` editor overlay, and 3D rendering with glTF and PBR.
+**Planned** (see [Roadmap](#roadmap)): an `egui` editor overlay with GPU-side texture and shader hot reload, and 3D rendering with glTF and PBR.
 
 ## Roadmap
 
@@ -62,7 +64,7 @@ The full specification, including every functional and non-functional requiremen
 | 2 | 2D rendering pipeline (textures, camera, batching) | `strata_render` | `phase2_sprites` | ✅ Done |
 | 3 | Entity Component System and input | `strata_ecs`, `strata_input` | `phase3_ecs_input` | ✅ Done |
 | 4 | 2D physics and positional audio | `strata_physics`, `strata_audio` | `phase4_physics_audio` | ✅ Done |
-| 5 | Assets, scene serialisation, editor UI | `strata_assets`, `strata_editor` | `phase5_editor` | 🔜 Next |
+| 5 | Assets, scene serialisation, editor UI | `strata_assets`, `strata_editor` | `phase5_editor` | 🚧 In progress |
 | 6 | 3D rendering (perspective, depth, glTF, PBR) | `strata_render` (3D) | `phase6_3d_scene` | Planned |
 
 A phase is complete only when its acceptance criteria ([SRS §6](docs/SRS.md#6-verification--acceptance-criteria)) pass.
@@ -375,12 +377,14 @@ strata-engine/
 ├── docs/SRS.md             Software Requirements Specification (authoritative design)
 ├── crates/
 │   ├── strata_core/        Clock, FixedTimestep, GameLogic trait, math re-exports (no GPU)
-│   ├── strata_ecs/         Entities, sparse-set storage, queries, systems, schedule (no GPU)
+│   ├── strata_ecs/         Entities, sparse-set storage, queries, systems, schedule, reflection (no GPU)
+│   ├── strata_ecs_macros/  #[derive(Reflect)]
 │   ├── strata_input/       Keyboard, mouse and gamepad state, action maps (no GPU)
 │   ├── strata_physics/     Rigid bodies, colliders, contacts, raycasts (no GPU)
 │   ├── strata_audio/       kira-backed sound effects, music, positional audio, null backend
+│   ├── strata_assets/      Asset server, handles, hot reload, .ron scenes (no GPU)
 │   ├── strata_render/      wgpu context, swapchain, WGSL shaders, Camera2D, textures, batching
-│   └── strata_app/         winit runner, Renderer2D, EcsApp + gilrs (features `ecs`, `physics`, `audio`)
+│   └── strata_app/         winit runner, Renderer2D, EcsApp + gilrs (features `ecs`, `physics`, `audio`, `assets`)
 └── examples/
     ├── phase1_window/
     ├── phase2_sprites/
@@ -388,19 +392,21 @@ strata-engine/
     └── phase4_physics_audio/
 ```
 
-Later phases add `strata_assets` and `strata_editor` ([SRS §2.2](docs/SRS.md#22-architectural-design--crate-topology)).
+Later phases add `strata_editor` ([SRS §2.2](docs/SRS.md#22-architectural-design--crate-topology)).
 
 ### Crate responsibilities
 
 | Crate | Responsibility | Key types |
 | :--- | :--- | :--- |
 | [`strata_core`](crates/strata_core) | Platform-agnostic timing and the game lifecycle contract. Depends only on `glam`. | `Clock`, `FixedTimestep`, `GameLogic<R>`, `math::*` |
-| [`strata_ecs`](crates/strata_ecs) | Entity allocation, component and resource storage, queries, systems and the stage schedule. Depends on nothing. | `World`, `Entity`, `Query`, `Res`, `ResMut`, `Commands`, `Schedule`, `Stage` |
+| [`strata_ecs`](crates/strata_ecs) | Entity allocation, component and resource storage, queries, systems and the stage schedule; reflection and the type registry. | `World`, `Entity`, `Query`, `Res`, `ResMut`, `Commands`, `Schedule`, `Stage`, `Reflect`, `TypeRegistry` |
+| [`strata_ecs_macros`](crates/strata_ecs_macros) | `#[derive(Reflect)]`, re-exported by `strata_ecs`. | `Reflect` (derive) |
 | [`strata_input`](crates/strata_input) | Device-agnostic input state with per-phase transitions, and action maps. | `InputState`, `ActionMap`, `KeyCode`, `MouseButton`, `GamepadButton` |
 | [`strata_physics`](crates/strata_physics) | Deterministic 2D rigid-body simulation run as an ECS system. | `RigidBody`, `Collider`, `PhysicsWorld`, `CollisionEvent`, `RayHit` |
 | [`strata_audio`](crates/strata_audio) | Sound playback and spatialization over `kira`, with a null backend. | `AudioEngine`, `AudioEmitter`, `AudioListener`, `PlaySettings` |
+| [`strata_assets`](crates/strata_assets) | Background asset loading with reference-counted handles, hot reload, and `.ron` scenes. | `AssetServer`, `Handle`, `AssetEvent`, `Scene`, `Image`, `Text` |
 | [`strata_render`](crates/strata_render) | GPU device and surface lifetime, the sprite pipeline and WGSL shaders. | `RenderContext`, `Camera2D`, `SpriteBatcher`, `Sprite`, `Texture2D` |
-| [`strata_app`](crates/strata_app) | OS event loop, wiring of the fixed timestep, and the renderer frontend handed to games. With the `ecs` feature, translates OS and `gilrs` events into `InputState` and drives the ECS schedule; `physics` and `audio` plug in Phase 4. | `EngineApp`, `EngineConfig`, `Renderer2D`, `EcsApp` |
+| [`strata_app`](crates/strata_app) | OS event loop, wiring of the fixed timestep, and the renderer frontend handed to games. With the `ecs` feature, translates OS and `gilrs` events into `InputState` and drives the ECS schedule; `physics` and `audio` plug in Phase 4, `assets` in Phase 5. | `EngineApp`, `EngineConfig`, `Renderer2D`, `EcsApp` |
 
 ### Dependency graph
 
@@ -408,22 +414,24 @@ Crates may depend only along the edges listed in [SRS §2.2.1](docs/SRS.md#221-d
 
 ```text
 strata_core    → glam, log                         (no winit, no wgpu)
-strata_ecs     → (std only)                        (no winit, no wgpu)
+strata_ecs     → strata_core, strata_ecs_macros    (no winit, no wgpu)
 strata_input   → strata_core                       (no winit, no wgpu)
 strata_physics → strata_core, strata_ecs           (no winit, no wgpu)
 strata_audio   → strata_core, strata_ecs (+ kira)
+strata_assets  → strata_core, strata_ecs (+ serde, ron, image, notify)   (no winit, no wgpu)
 strata_render  → strata_core (+ wgpu, winit, image, bytemuck, pollster)
 strata_app     → strata_core, strata_render (+ winit, wgpu, pollster)
                  + strata_ecs, strata_input, gilrs  (feature `ecs`)
                  + strata_physics                   (feature `physics`)
                  + strata_audio                     (feature `audio`)
+                 + strata_assets                    (feature `assets`)
 ```
 
 `GameLogic<R>` is generic over the renderer frontend `R`, which keeps `strata_core` free of graphics types: `strata_app` supplies `Renderer2D` as `R`.
 
 ## Design principles
 
-- **Separation of concerns.** The headless crates (`strata_core`, `strata_ecs`, `strata_input` and `strata_physics`) never depend on `winit` or `wgpu`, so `cargo test` runs on a machine with no GPU.
+- **Separation of concerns.** The headless crates (`strata_core`, `strata_ecs`, `strata_input`, `strata_physics` and `strata_assets`) never depend on `winit` or `wgpu`, so `cargo test` runs on a machine with no GPU.
 - **Memory safety.** `unsafe` is forbidden workspace-wide, `strata_ecs` included. The SRS allows an exception there for type-erased storage, which would require `// SAFETY:` comments, tests and a passing `cargo miri test`; the current ECS does not need it.
 - **Determinism.** Gameplay runs in fixed ticks with a deterministic system order, storage-order iteration (never `HashMap` order) and a seeded RNG. The guarantee covers the same binary on the same machine; cross-platform bit-exactness is not a goal.
 - **No allocations in steady state.** Render loops reuse pre-allocated buffers (`Vec::clear`) and sort in place.
@@ -435,8 +443,8 @@ Before you open a pull request, run the checks that [CI](.github/workflows/ci.ym
 
 ```sh
 cargo fmt --all --check
-cargo clippy --workspace --all-targets -- -D warnings
-cargo test --workspace
+cargo clippy --workspace --all-targets --all-features -- -D warnings
+cargo test --workspace --all-features
 ```
 
 Clippy runs with `all` and `pedantic` enabled at the workspace level. CI also runs the tests on Linux, Windows and macOS, builds the rustdoc with warnings as errors, checks the build on the MSRV (1.87), and verifies that the headless crates never depend on `winit` or `wgpu`. Planned quality gates include ≥ 80 % line coverage for headless crates (`cargo llvm-cov`).
@@ -452,6 +460,9 @@ Clippy runs with `all` and `pedantic` enabled at the workspace level. CI also ru
 | `image` | 0.25 | `png` + `jpeg` features only |
 | `gilrs` | 0.11 | Gamepads; optional, behind `strata_app`'s `ecs` feature |
 | `kira` | 0.12 | Audio; `cpal` backend, WAV (PCM) and Ogg Vorbis decoding only |
+| `serde` / `ron` | 1.0 / 0.12 | `.ron` scene files |
+| `notify` | 8.2 | Asset hot reload; optional (`strata_assets`' default `hot-reload` feature) |
+| `syn` | 2.0 | `#[derive(Reflect)]` |
 
 The full table, including dependencies planned for later phases, is in [SRS §1.4.1](docs/SRS.md#141-package-versions). `Cargo.lock` is committed.
 

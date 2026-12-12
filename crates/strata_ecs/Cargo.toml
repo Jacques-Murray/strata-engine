@@ -11,6 +11,8 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
+strata_core.workspace = true
+strata_ecs_macros.workspace = true
 
 [lints]
 workspace = true

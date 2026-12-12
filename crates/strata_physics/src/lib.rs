@@ -63,5 +63,19 @@ pub use contact::{Contact, contact};
 pub use system::{init, physics_step};
 pub use world::{CollisionEvent, CollisionPhase, PhysicsSettings, PhysicsWorld, RayHit};
 
+/// Registers the physics components with a type registry (FR-5.4), so scenes can save them
+/// and the editor can inspect them: `RigidBody`, `Collider`.
+///
+/// # Errors
+/// Returns an error if either name or type is already registered.
+pub fn register_types(
+    registry: &mut strata_ecs::TypeRegistry,
+) -> Result<(), strata_ecs::RegistrationError> {
+    registry
+        .register::<RigidBody>("RigidBody")?
+        .register::<Collider>("Collider")?;
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests;

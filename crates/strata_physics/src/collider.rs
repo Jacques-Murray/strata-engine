@@ -1,6 +1,7 @@
 //! Collision shapes (FR-4.2).
 
 use strata_core::math::Vec2;
+use strata_ecs::Reflect;
 
 /// An axis-aligned bounding box.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -38,7 +39,7 @@ impl Aabb {
 }
 
 /// The geometry of a [`Collider`], centred on the entity's position.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
 pub enum Shape {
     /// An axis-aligned box (`BoxCollider2D` in the SRS). Ignores the transform's rotation.
     Box {
@@ -66,7 +67,7 @@ impl Shape {
 /// Makes an entity with a [`RigidBody`](crate::RigidBody) collide.
 ///
 /// Two colliders interact when each one's `layers` intersect the other's `mask`.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Reflect)]
 pub struct Collider {
     /// The geometry.
     pub shape: Shape,

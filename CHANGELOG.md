@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Phase 5, part 1: assets, reflection and scenes** (`strata_assets`, `strata_ecs_macros`)
+  - `strata_ecs`: `Reflect` trait and dynamic `Value` tree, with implementations for primitives, `String`, `Option`, `Vec`, arrays, `Entity`, `glam` vectors and `Transform2D`. Conversion errors name the failing field path.
+  - `#[derive(Reflect)]` (new `strata_ecs_macros` crate) for structs, tuple structs, newtypes, unit structs and enums, with `#[reflect(skip)]`.
+  - `TypeRegistry`: components by stable name, with type-erased get, insert, has and remove; `World::iter_entities` and `Entity::PLACEHOLDER`.
+  - `strata_physics::register_types` registers `RigidBody` and `Collider`.
+  - `strata_assets`: `AssetServer` with worker threads, type-directed loaders and `Handle<T>`s deduplicated by type and path and freed with their last handle. Built-in `Text`, `Bytes`, `Image` (RGBA8) and `Scene` assets. Manual `reload`, a `notify` file watcher in debug builds (`hot-reload` feature), and `AssetEvent`s. A failed reload keeps the last good value.
+  - `Scene`: saves registered components as `.ron` and spawns them back with entity references remapped; spawning is all-or-nothing.
+  - `strata_app` `assets` feature: `EcsApp::add_assets` inserts the `AssetServer` and a `TypeRegistry`, watches for changes and forwards `AssetEvent`s into the world each frame.
 - **Phase 4: 2D physics and positional audio** (`strata_physics`, `strata_audio`)
   - `strata_physics`: `RigidBody` (dynamic, kinematic, static; mass, velocity, acceleration, gravity scale, linear damping) integrated with semi-implicit Euler, and `Collider` (boxes and circles; restitution, friction, layers and masks, sensors).
   - Sweep-and-prune broad phase with pairs sorted by `(Entity, Entity)`; narrow-phase contacts; sequential impulses with accumulated clamping, friction and a restitution pass; speculative contacts so fast bodies stop at surfaces.
@@ -49,7 +57,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 ### Changed
 
 - `EngineApp` logs a window or renderer initialisation failure and exits cleanly instead of panicking.
-- CI installs `libudev-dev` and `libasound2-dev`, and extends the headless dependency check to `strata_ecs`, `strata_input` and `strata_physics`.
+- CI installs `libudev-dev` and `libasound2-dev`, and extends the headless dependency check to `strata_ecs`, `strata_ecs_macros`, `strata_input`, `strata_physics` and `strata_assets`.
+- CI runs Clippy, tests, rustdoc and the MSRV check with `--all-features`, so optional `strata_app` features are covered.
 - Removed the redundant `homepage` package field, which duplicated `repository`.
 
 ### Fixed

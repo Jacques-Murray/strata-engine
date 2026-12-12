@@ -1,5 +1,6 @@
 /// Opaque handle identifying a GPU texture registered with [`RenderContext`](crate::RenderContext).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "ecs", derive(strata_ecs::Reflect))]
 pub struct TextureId(pub u32);
 
 /// Texture filtering mode used during sampling.

@@ -8,6 +8,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
+- **Phase 5, part 2: editor overlay and GPU hot reload** (`strata_editor`)
+  - `strata_editor` (Rust 1.95): an `F12` `egui` overlay drawn by its own `wgpu` 31 renderer in a render pass after the scene. Hierarchy (entities by `Name`, with spawn, duplicate and despawn), Inspector (every registered component edited live through its `Value`), and Diagnostics (FPS, frame time with a 240-frame graph, draw calls, entity count).
+  - `strata_app` `editor` feature: `EcsApp::add_editor` and `EcsApp::set_editor_open`. While the overlay has keyboard or mouse focus, input does not reach `InputState`, except releases of held keys and buttons.
+  - `strata_render`: `FrameOverlay` and `render_frame_with_overlay`; `reload_sprite_shader` (the previous pipeline stays on error) and `update_texture_rgba8`; `device`, `queue` and `surface_format` accessors; `SPRITE_SHADER`; `wgpu` re-export.
+  - `strata_render` `assets` feature: `RenderContext::load_texture` and `load_sprite_shader` (also on `Renderer2D`) load through the asset server and re-upload on every reload.
+  - `strata_render` `ecs` feature: `Sprite`, `UvRect` and `TextureId` implement `Reflect`; `register_types` adds `"Sprite"`. `engine_type_registry` now includes it and is available with the `ecs` feature.
+  - `AssetServer::poll_for_changes` for file systems that do not report changes.
+  - `phase5_editor` example: a level loaded from `assets/scenes/level.ron` and respawned when the file changes, hot-reloaded textures and sprite shader, F5/F9 to save and load a scene, and the editor. Its tests check the level file round-trips through `.ron` and that the app spawns and simulates it headlessly.
 - **Phase 5, part 1: assets, reflection and scenes** (`strata_assets`, `strata_ecs_macros`)
   - `strata_ecs`: `Reflect` trait and dynamic `Value` tree, with implementations for primitives, `String`, `Option`, `Vec`, arrays, `Entity`, `glam` vectors and `Transform2D`. Conversion errors name the failing field path.
   - `#[derive(Reflect)]` (new `strata_ecs_macros` crate) for structs, tuple structs, newtypes, unit structs and enums, with `#[reflect(skip)]`.
@@ -56,6 +64,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Changed
 
+- Shader compilation errors give the line and column from the module's compilation info, not only "parsing error" (NFR-5.5).
+- `f32` values are reflected as the `f64` with the same shortest decimal form, so scenes store `0.6` rather than `0.6000000238418579`; scene files keep each component field on one line.
+- The asset watcher counts a new modification time as a content change.
+- CI checks the MSRV without the editor, and the editor crates on Rust 1.95 in a separate job.
 - `EngineApp` logs a window or renderer initialisation failure and exits cleanly instead of panicking.
 - CI installs `libudev-dev` and `libasound2-dev`, and extends the headless dependency check to `strata_ecs`, `strata_ecs_macros`, `strata_input`, `strata_physics` and `strata_assets`.
 - CI runs Clippy, tests, rustdoc and the MSRV check with `--all-features`, so optional `strata_app` features are covered.

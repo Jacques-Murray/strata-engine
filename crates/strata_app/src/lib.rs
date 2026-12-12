@@ -5,7 +5,8 @@
 //! - [`ecs::EcsApp`] (Cargo feature `ecs`) drives an ECS [`World`](strata_ecs::World) and
 //!   [`Schedule`](strata_ecs::Schedule), with keyboard, mouse and gamepad input (Phase 3).
 //!   The `physics` and `audio` features add `strata_physics` and `strata_audio` (Phase 4);
-//!   the `assets` feature adds `strata_assets` (Phase 5).
+//!   the `assets` feature adds `strata_assets`, and the `editor` feature the F12 editor
+//!   overlay from `strata_editor` (Phase 5; it needs Rust 1.95).
 //!
 //! Both own the OS event loop, the window, the GPU context and the fixed timestep. Platform
 //! input from `winit` and `gilrs` is translated into `strata_input` types here, so game code
@@ -34,6 +35,8 @@ pub use strata_audio;
 /// Re-exports so games need not depend on these crates directly.
 #[cfg(feature = "ecs")]
 pub use strata_ecs;
+#[cfg(feature = "editor")]
+pub use strata_editor;
 #[cfg(feature = "ecs")]
 pub use strata_input;
 #[cfg(feature = "physics")]
@@ -76,6 +79,37 @@ impl Renderer2D<'_> {
         label: Option<&str>,
     ) -> Result<TextureId, String> {
         self.context.create_texture_from_bytes(bytes, filter, label)
+    }
+
+    /// Loads a PNG or JPEG through `server` and returns its texture id at once; the image
+    /// appears when decoded and is re-uploaded whenever the file is reloaded (FR-5.2). See
+    /// [`RenderContext::load_texture`].
+    ///
+    /// # Errors
+    /// Returns an error string if the path is outside the asset root.
+    #[cfg(feature = "assets")]
+    pub fn load_texture(
+        &mut self,
+        server: &strata_assets::AssetServer,
+        path: impl AsRef<std::path::Path>,
+        filter: SamplerFilter,
+    ) -> Result<TextureId, String> {
+        self.context.load_texture(server, path, filter)
+    }
+
+    /// Uses the WGSL file at `path` as the sprite shader, recompiled whenever it changes; a
+    /// version with errors is logged and the previous one kept. See
+    /// [`RenderContext::load_sprite_shader`].
+    ///
+    /// # Errors
+    /// Returns an error string if the path is outside the asset root.
+    #[cfg(feature = "assets")]
+    pub fn load_sprite_shader(
+        &mut self,
+        server: &strata_assets::AssetServer,
+        path: impl AsRef<std::path::Path>,
+    ) -> Result<(), String> {
+        self.context.load_sprite_shader(server, path)
     }
 
     /// Mutable access to the active 2D orthographic camera.
@@ -156,7 +190,7 @@ impl<G: for<'a> GameLogic<Renderer2D<'a>>> EngineApp<G> {
             return;
         };
         self.game.on_render(&mut renderer, alpha);
-        self.runtime.render(self.game.clear_color());
+        self.runtime.render(self.game.clear_color(), None);
     }
 }
 

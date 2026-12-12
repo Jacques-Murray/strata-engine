@@ -26,7 +26,8 @@
 //! [`AudioEngine`](strata_audio::AudioEngine) and runs positional audio in `Last`. With the
 //! `assets` feature, [`EcsApp::add_assets`] adds an
 //! [`AssetServer`](strata_assets::AssetServer) and a
-//! [`TypeRegistry`](strata_ecs::TypeRegistry) for scenes.
+//! [`TypeRegistry`](strata_ecs::TypeRegistry) for scenes. With the `editor` feature,
+//! [`EcsApp::add_editor`] adds the `F12` editor overlay.
 
 use crate::platform::{Gamepads, apply_window_event};
 use crate::runtime::Runtime;
@@ -209,6 +210,20 @@ pub struct EcsApp {
     gamepads: Option<Gamepads>,
     last_error: Option<SystemError>,
     started: bool,
+    #[cfg(feature = "editor")]
+    editor: EditorSlot,
+}
+
+/// The editor overlay: requested before the window exists, created with it.
+#[cfg(feature = "editor")]
+#[derive(Default)]
+enum EditorSlot {
+    #[default]
+    Off,
+    Requested {
+        open: bool,
+    },
+    Ready(Box<strata_editor::Editor>),
 }
 
 impl EcsApp {
@@ -239,6 +254,8 @@ impl EcsApp {
             gamepads: None,
             last_error: None,
             started: false,
+            #[cfg(feature = "editor")]
+            editor: EditorSlot::Off,
         })
     }
 
@@ -342,6 +359,37 @@ impl EcsApp {
         self.add_system(Stage::First, forward_asset_events)
     }
 
+    /// Adds the editor overlay (FR-5.5), opened and closed with `F12`: a scene hierarchy, an
+    /// inspector that edits registered components live, and frame diagnostics. Inserts the
+    /// [`engine_type_registry`] unless a [`TypeRegistry`](strata_ecs::TypeRegistry) is
+    /// present; register your own components in that resource to inspect them.
+    ///
+    /// While the overlay has keyboard or mouse focus (a text field is active or the pointer
+    /// is over a panel) input does not reach [`InputState`], except releases of keys and
+    /// buttons the game holds.
+    #[cfg(feature = "editor")]
+    pub fn add_editor(&mut self) -> &mut Self {
+        if !self.world.contains_resource::<strata_ecs::TypeRegistry>() {
+            self.world.insert_resource(engine_type_registry());
+        }
+        if matches!(self.editor, EditorSlot::Off) {
+            self.editor = EditorSlot::Requested { open: false };
+        }
+        self
+    }
+
+    /// Opens or closes the editor overlay, as `F12` does. Before the window exists this sets
+    /// whether it starts open. Does nothing without [`EcsApp::add_editor`].
+    #[cfg(feature = "editor")]
+    pub fn set_editor_open(&mut self, open: bool) -> &mut Self {
+        match &mut self.editor {
+            EditorSlot::Off => {}
+            EditorSlot::Requested { open: start_open } => *start_open = open,
+            EditorSlot::Ready(editor) => editor.set_open(open),
+        }
+        self
+    }
+
     /// Runs one frame of the simulation without a window or GPU: every stage but drawing.
     /// The first call runs [`Stage::Startup`] ([`EcsApp::on_init`] hooks are skipped, since
     /// they need the GPU). Input comes only from what systems or the caller put in
@@ -396,6 +444,16 @@ impl EcsApp {
             self.gamepads = Some(gamepads);
         }
 
+        #[cfg(feature = "editor")]
+        if let EditorSlot::Requested { open } = self.editor {
+            if let (Some(window), Some(context)) = (self.runtime.window(), self.runtime.context()) {
+                let mut editor =
+                    strata_editor::Editor::new(window, context.device(), context.surface_format());
+                editor.set_open(open);
+                self.editor = EditorSlot::Ready(Box::new(editor));
+            }
+        }
+
         let hooks = std::mem::take(&mut self.init_hooks);
         if let Some(mut renderer) = self.runtime.renderer() {
             for hook in hooks {
@@ -419,13 +477,25 @@ impl EcsApp {
         }
 
         let frame_dt = self.runtime.clock.tick();
+        // Editor edits land before the systems run, so this frame already shows them.
+        #[cfg(feature = "editor")]
+        self.update_editor(frame_dt);
         self.simulate(frame_dt);
 
         let clear = self
             .world
             .resource::<ClearColor>()
             .map_or_else(ClearColor::default, |c| *c);
-        self.runtime.render(clear.0);
+        #[cfg(feature = "editor")]
+        let overlay = match &mut self.editor {
+            EditorSlot::Ready(editor) => {
+                Some(editor.as_mut() as &mut dyn strata_render::FrameOverlay)
+            }
+            _ => None,
+        };
+        #[cfg(not(feature = "editor"))]
+        let overlay = None;
+        self.runtime.render(clear.0, overlay);
 
         if self
             .world
@@ -434,6 +504,22 @@ impl EcsApp {
         {
             event_loop.exit();
         }
+    }
+
+    #[cfg(feature = "editor")]
+    fn update_editor(&mut self, frame_time: Duration) {
+        let (EditorSlot::Ready(editor), Some(window), Some(context)) = (
+            &mut self.editor,
+            self.runtime.window(),
+            self.runtime.context(),
+        ) else {
+            return;
+        };
+        let stats = strata_editor::FrameStats {
+            frame_time,
+            draw_calls: context.last_draw_calls(),
+        };
+        editor.update(window, &mut self.world, stats);
     }
 
     /// Runs every stage for one frame and hands the draw data to the runtime.
@@ -509,8 +595,20 @@ impl ApplicationHandler for EcsApp {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _id: WindowId, event: WindowEvent) {
+        #[cfg(feature = "editor")]
+        let consumed = match (&mut self.editor, self.runtime.window()) {
+            (EditorSlot::Ready(editor), Some(window)) => editor.on_window_event(window, &event),
+            _ => false,
+        };
+        #[cfg(not(feature = "editor"))]
+        let consumed = false;
         if let Some(input) = self.world.resource_mut::<InputState>() {
-            apply_window_event(input, &event);
+            if consumed {
+                #[cfg(feature = "editor")]
+                crate::platform::apply_held_release(input, &event);
+            } else {
+                apply_window_event(input, &event);
+            }
         }
         match event {
             WindowEvent::CloseRequested => event_loop.exit(),
@@ -530,12 +628,13 @@ impl ApplicationHandler for EcsApp {
     }
 }
 
-/// The registry [`EcsApp::add_assets`] inserts: the engine's reflectable components.
-#[cfg(feature = "assets")]
+/// The registry [`EcsApp::add_assets`] and [`EcsApp::add_editor`] insert: the engine's
+/// reflectable components (`Transform2D`, `Sprite`, and with the `physics` feature
+/// `RigidBody` and `Collider`).
 #[must_use]
 pub fn engine_type_registry() -> strata_ecs::TypeRegistry {
-    #[allow(unused_mut)] // Mutated only with the `physics` feature.
     let mut registry = strata_ecs::TypeRegistry::with_core_types();
+    strata_render::register_types(&mut registry).unwrap_or_else(|_| unreachable!("fresh registry"));
     #[cfg(feature = "physics")]
     strata_physics::register_types(&mut registry)
         .unwrap_or_else(|_| unreachable!("fresh registry"));

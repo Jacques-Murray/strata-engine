@@ -17,6 +17,9 @@ env:
   CARGO_TERM_COLOR: always
   # Keep in sync with `rust-version` in the workspace Cargo.toml.
   MSRV: "1.87"
+  # The editor overlay (strata_editor, strata_app's `editor` feature, phase5_editor) needs
+  # egui 0.38's Rust version. Keep in sync with `rust-version` in crates/strata_editor.
+  EDITOR_MSRV: "1.95"
   # Windowing headers used by winit, libudev used by gilrs, and ALSA used by kira's cpal
   # backend, on Linux (see .devcontainer/Dockerfile).
   LINUX_DEPS: >-
@@ -83,7 +86,23 @@ jobs:
         with:
           toolchain: ${{ env.MSRV }}
       - uses: Swatinem/rust-cache@v2
-      - run: cargo check --workspace --all-targets --all-features --locked
+      # Everything but the editor, which needs a newer Rust (checked in `msrv-editor`).
+      - run: >-
+          cargo check --workspace --exclude strata_editor --exclude phase5_editor
+          --all-targets --features strata_app/physics,strata_app/audio,strata_app/assets
+          --locked
+
+  msrv-editor:
+    name: MSRV (editor)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ env.EDITOR_MSRV }}
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check -p strata_editor -p strata_app -p phase5_editor --all-targets --all-features --locked
 
   headless:
     name: Headless crates (SRS §2.5)

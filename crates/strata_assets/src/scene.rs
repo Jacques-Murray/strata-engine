@@ -217,7 +217,13 @@ impl Scene {
                 })
                 .collect(),
         };
-        let config = ron::ser::PrettyConfig::new().indentor("    ".to_owned());
+        // One line per component field; values nested deeper (vectors, enum payloads) stay
+        // on that line. Line endings are `\n` on every platform (ron would use `\r\n` on
+        // Windows), so a saved scene is the same file wherever it was written.
+        let config = ron::ser::PrettyConfig::new()
+            .new_line("\n".to_owned())
+            .indentor("    ".to_owned())
+            .depth_limit(5);
         ron::ser::to_string_pretty(&file, config).map_err(|e| SceneError::Format(e.to_string()))
     }
 

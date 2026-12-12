@@ -48,7 +48,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 ```
 
-CI also builds the docs with warnings denied (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`), checks the build on the MSRV (`cargo +1.87 check --workspace --all-targets`), and runs the tests on Windows and macOS.
+CI also builds the docs with warnings denied (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`), checks the build on the MSRV without the editor (`cargo +1.87 check --workspace --exclude strata_editor --exclude phase5_editor --all-targets --features strata_app/physics,strata_app/audio,strata_app/assets`) and the editor on Rust 1.95 (`cargo +1.95 check -p strata_editor -p strata_app -p phase5_editor --all-targets --all-features`), and runs the tests on Windows and macOS. Only the editor may use Rust newer than 1.87 (for example let chains).
 
 ## Engineering rules
 

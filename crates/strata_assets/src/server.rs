@@ -11,6 +11,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, Weak};
 use std::thread::JoinHandle;
+use std::time::Duration;
 
 /// A function that decodes a file's bytes into an asset. Receives the asset's relative path,
 /// for error messages and format detection.
@@ -228,7 +229,7 @@ struct Shared {
     next_id: AtomicU64,
     workers: Mutex<Vec<JoinHandle<()>>>,
     #[cfg(feature = "hot-reload")]
-    watcher: Mutex<Option<notify::RecommendedWatcher>>,
+    watcher: Mutex<Option<Box<dyn notify::Watcher + Send>>>,
 }
 
 impl Drop for Shared {
@@ -415,15 +416,47 @@ impl AssetServer {
     /// (FR-5.2). Returns `Ok(true)` if watching (now or already), and `Ok(false)` in release
     /// builds or without the `hot-reload` feature, where it does nothing.
     ///
+    /// This uses the operating system's change notifications, which some file systems never
+    /// deliver: Windows drives seen from WSL, network shares, some container mounts. Use
+    /// [`AssetServer::poll_for_changes`] there.
+    ///
     /// # Errors
     /// Returns an error if the operating system's file watcher cannot be started.
     pub fn watch_for_changes(&self) -> Result<bool, AssetError> {
         #[cfg(all(feature = "hot-reload", debug_assertions))]
         {
-            crate::watch::start(&self.shared.core, &self.shared.watcher)
+            crate::watch::start(
+                &self.shared.core,
+                &self.shared.watcher,
+                crate::watch::Mode::Native,
+            )
         }
         #[cfg(not(all(feature = "hot-reload", debug_assertions)))]
         {
+            Ok(false)
+        }
+    }
+
+    /// Like [`AssetServer::watch_for_changes`], but finds changes by checking every file's
+    /// modification time each `interval`, which works on any file system. Times are compared
+    /// in whole seconds, so a second save within a second of the previous one can be missed.
+    /// Replaces a watcher that is already running. Returns `Ok(false)` in release builds or without the
+    /// `hot-reload` feature, where it does nothing.
+    ///
+    /// # Errors
+    /// Returns an error if the asset folder cannot be scanned.
+    pub fn poll_for_changes(&self, interval: Duration) -> Result<bool, AssetError> {
+        #[cfg(all(feature = "hot-reload", debug_assertions))]
+        {
+            crate::watch::start(
+                &self.shared.core,
+                &self.shared.watcher,
+                crate::watch::Mode::Poll(interval),
+            )
+        }
+        #[cfg(not(all(feature = "hot-reload", debug_assertions)))]
+        {
+            let _ = interval;
             Ok(false)
         }
     }

@@ -4,7 +4,7 @@
 use crate::{EngineConfig, Renderer2D};
 use std::sync::Arc;
 use strata_core::{Clock, FixedTimestep, TimestepError};
-use strata_render::{Camera2D, RenderContext, Sprite, SpriteBatcher};
+use strata_render::{Camera2D, FrameOverlay, RenderContext, Sprite, SpriteBatcher};
 use winit::dpi::PhysicalSize;
 use winit::event_loop::ActiveEventLoop;
 use winit::window::Window;
@@ -74,6 +74,18 @@ impl Runtime {
         })
     }
 
+    /// The window, once created.
+    #[cfg_attr(not(feature = "editor"), allow(dead_code))]
+    pub const fn window(&self) -> Option<&Arc<Window>> {
+        self.window.as_ref()
+    }
+
+    /// The GPU context, once created.
+    #[cfg_attr(not(feature = "editor"), allow(dead_code))]
+    pub const fn context(&self) -> Option<&RenderContext> {
+        self.renderer.as_ref()
+    }
+
     pub fn resize(&mut self, size: PhysicalSize<u32>) {
         self.camera.resize(size.width, size.height);
         if let Some(renderer) = self.renderer.as_mut() {
@@ -81,13 +93,13 @@ impl Runtime {
         }
     }
 
-    /// Draws `queued_sprites` with `camera` over `clear_color`.
-    pub fn render(&mut self, [r, g, b, a]: [f64; 4]) {
+    /// Draws `queued_sprites` with `camera` over `clear_color`, then `overlay` on top.
+    pub fn render(&mut self, [r, g, b, a]: [f64; 4], overlay: Option<&mut dyn FrameOverlay>) {
         let Some(renderer) = self.renderer.as_mut() else {
             return;
         };
         let sprites = &self.queued_sprites;
-        let result = renderer.render_frame(
+        let result = renderer.render_frame_with_overlay(
             wgpu::Color { r, g, b, a },
             &self.camera,
             |batcher: &mut SpriteBatcher| {
@@ -95,6 +107,7 @@ impl Runtime {
                     batcher.draw(*sprite);
                 }
             },
+            overlay,
         );
         if let Err(e) = result {
             log::error!("Render error: {e}");

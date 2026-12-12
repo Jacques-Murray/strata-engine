@@ -11,7 +11,7 @@ keywords.workspace = true
 categories.workspace = true
 
 [dependencies]
-strata_core = { path = "../strata_core" }
+strata_core = { workspace = true }
 wgpu = { workspace = true }
 winit = { workspace = true }
 glam = { workspace = true }
@@ -19,6 +19,17 @@ bytemuck = { workspace = true }
 image = { workspace = true }
 pollster = { workspace = true }
 log = { workspace = true }
+strata_ecs = { workspace = true, optional = true }
+strata_assets = { workspace = true, optional = true }
+
+[features]
+default = []
+## `Reflect` for [`Sprite`] and `register_types`, so sprites can be saved in scenes and edited
+## in the inspector.
+ecs = ["dep:strata_ecs"]
+## Textures and the sprite shader loaded through `strata_assets`, reloaded on the GPU when the
+## files change (FR-5.2).
+assets = ["ecs", "dep:strata_assets"]
 
 [lints]
 workspace = true

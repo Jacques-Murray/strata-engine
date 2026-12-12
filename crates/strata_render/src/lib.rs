@@ -1,12 +1,45 @@
 #![forbid(unsafe_code)]
+//! `wgpu` renderer for Strata Engine: surface management, the 2D camera, textures and batched
+//! sprites.
+//!
+//! Cargo features:
+//!
+//! - `ecs`: [`Sprite`] implements `Reflect`, and [`register_types`] adds it to a
+//!   `TypeRegistry`, so sprites can be saved in scenes and edited in the inspector.
+//! - `assets`: [`RenderContext::load_texture`] and [`RenderContext::load_sprite_shader`] load
+//!   through `strata_assets` and re-upload the GPU resource whenever the file is reloaded
+//!   (FR-5.2).
 
 pub mod batch;
 pub mod camera;
+#[cfg(feature = "assets")]
+mod gpu_assets;
+mod overlay;
 pub mod texture;
 
 pub use batch::{DrawRun, Sprite, SpriteBatcher, UvRect, Vertex2D};
 pub use camera::{Camera2D, CameraGpu};
+pub use overlay::{FrameOverlay, OverlayTarget};
 pub use texture::{Rgba8Image, SamplerFilter, Texture2D, TextureId};
+/// The `wgpu` version the renderer uses, for code that draws through [`FrameOverlay`].
+pub use wgpu;
+
+/// The built-in sprite shader. A replacement passed to [`RenderContext::reload_sprite_shader`]
+/// must keep its entry points (`vs_main`, `fs_main`), vertex inputs and bind groups.
+pub const SPRITE_SHADER: &str = include_str!("sprite_2d.wgsl");
+
+/// Registers the reflectable render components ([`Sprite`] as `"Sprite"`).
+///
+/// # Errors
+/// Returns a [`RegistrationError`](strata_ecs::RegistrationError) if the name or type is
+/// already registered.
+#[cfg(feature = "ecs")]
+pub fn register_types(
+    registry: &mut strata_ecs::TypeRegistry,
+) -> Result<(), strata_ecs::RegistrationError> {
+    registry.register::<Sprite>("Sprite")?;
+    Ok(())
+}
 
 use std::sync::Arc;
 use wgpu::util::DeviceExt;
@@ -27,6 +60,7 @@ pub struct RenderContext {
     camera_gpu: CameraGpu,
     texture_bind_group_layout: wgpu::BindGroupLayout,
     textures: Vec<Texture2D>,
+    sprite_pipeline_layout: wgpu::PipelineLayout,
     sprite_pipeline: wgpu::RenderPipeline,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
@@ -35,6 +69,8 @@ pub struct RenderContext {
     last_draw_calls: u32,
     /// `false` until the surface has been configured successfully for the current size.
     surface_configured: bool,
+    #[cfg(feature = "assets")]
+    gpu_assets: gpu_assets::GpuAssets,
 }
 
 impl RenderContext {
@@ -91,12 +127,8 @@ impl RenderContext {
             immediate_size: 0,
         });
 
-        let sprite_pipeline = Self::compile_sprite_pipeline(
-            &device,
-            &pipeline_layout,
-            config.format,
-            include_str!("sprite_2d.wgsl"),
-        )?;
+        let sprite_pipeline =
+            Self::compile_sprite_pipeline(&device, &pipeline_layout, config.format, SPRITE_SHADER)?;
 
         let batcher = SpriteBatcher::new(DEFAULT_MAX_QUADS);
         let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
@@ -119,6 +151,7 @@ impl RenderContext {
             camera_gpu,
             texture_bind_group_layout,
             textures: Vec::new(),
+            sprite_pipeline_layout: pipeline_layout,
             sprite_pipeline,
             vertex_buffer,
             index_buffer,
@@ -126,6 +159,8 @@ impl RenderContext {
             batcher,
             last_draw_calls: 0,
             surface_configured,
+            #[cfg(feature = "assets")]
+            gpu_assets: gpu_assets::GpuAssets::default(),
         })
     }
 
@@ -142,6 +177,9 @@ impl RenderContext {
             label: Some("Sprite2D WGSL Shader"),
             source: wgpu::ShaderSource::Wgsl(wgsl_source.into()),
         });
+        // The validation error only says that parsing failed; the messages with their source
+        // locations are in the compilation info.
+        let diagnostics = compilation_errors(&pollster::block_on(shader.get_compilation_info()));
 
         let pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some("Sprite2D Render Pipeline"),
@@ -178,8 +216,9 @@ impl RenderContext {
         });
 
         if let Some(err) = pollster::block_on(error_scope.pop()) {
-            log::error!("WGSL shader/pipeline validation error: {err}");
-            return Err(format!("WGSL compilation failed: {err}"));
+            let detail = diagnostics.unwrap_or_else(|| err.to_string());
+            log::error!("WGSL shader/pipeline error:\n{detail}");
+            return Err(format!("WGSL compilation failed: {detail}"));
         }
 
         Ok(pipeline)
@@ -273,6 +312,71 @@ impl RenderContext {
         Ok(id)
     }
 
+    /// Replaces the pixels (and size) of an existing texture, keeping its [`TextureId`], so
+    /// sprites that use it show the new image from the next frame on.
+    ///
+    /// # Errors
+    /// Returns an error string if `id` is unknown or the pixel data is invalid; the old
+    /// texture is then kept.
+    pub fn update_texture_rgba8(
+        &mut self,
+        id: TextureId,
+        image: Rgba8Image<'_>,
+        filter: SamplerFilter,
+        label: Option<&str>,
+    ) -> Result<(), String> {
+        let index = id.0 as usize;
+        if index >= self.textures.len() {
+            return Err(format!("Unknown texture {id:?}"));
+        }
+        let tex = Texture2D::from_rgba8(
+            &self.device,
+            &self.queue,
+            &self.texture_bind_group_layout,
+            id,
+            image,
+            filter,
+            label,
+        )?;
+        self.textures[index] = tex;
+        Ok(())
+    }
+
+    /// Recompiles the sprite pipeline from `wgsl` (see [`SPRITE_SHADER`] for the interface
+    /// it must keep). Compilation errors are logged with their line and column, and the
+    /// previous pipeline stays in use (NFR-5.5).
+    ///
+    /// # Errors
+    /// Returns the compilation error message if the shader or pipeline is invalid.
+    pub fn reload_sprite_shader(&mut self, wgsl: &str) -> Result<(), String> {
+        let pipeline = Self::compile_sprite_pipeline(
+            &self.device,
+            &self.sprite_pipeline_layout,
+            self.config.format,
+            wgsl,
+        )?;
+        self.sprite_pipeline = pipeline;
+        Ok(())
+    }
+
+    /// The GPU device, for code that renders through a [`FrameOverlay`].
+    #[must_use]
+    pub const fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    /// The GPU queue, for code that renders through a [`FrameOverlay`].
+    #[must_use]
+    pub const fn queue(&self) -> &wgpu::Queue {
+        &self.queue
+    }
+
+    /// The colour format of the window surface.
+    #[must_use]
+    pub const fn surface_format(&self) -> wgpu::TextureFormat {
+        self.config.format
+    }
+
     fn next_texture_id(&self) -> Result<TextureId, String> {
         u32::try_from(self.textures.len())
             .map(TextureId)
@@ -328,11 +432,32 @@ impl RenderContext {
         &mut self,
         clear_color: wgpu::Color,
         camera: &Camera2D,
-        mut draw_fn: F,
+        draw_fn: F,
     ) -> Result<(), String>
     where
         F: FnMut(&mut SpriteBatcher),
     {
+        self.render_frame_with_overlay(clear_color, camera, draw_fn, None)
+    }
+
+    /// Like [`RenderContext::render_frame`], then lets `overlay` draw on top of the finished
+    /// scene, in its own render pass, before the frame is presented.
+    ///
+    /// # Errors
+    /// Returns an error string if surface recovery fails.
+    pub fn render_frame_with_overlay<F>(
+        &mut self,
+        clear_color: wgpu::Color,
+        camera: &Camera2D,
+        mut draw_fn: F,
+        overlay: Option<&mut dyn FrameOverlay>,
+    ) -> Result<(), String>
+    where
+        F: FnMut(&mut SpriteBatcher),
+    {
+        #[cfg(feature = "assets")]
+        self.sync_assets();
+
         if self.size.width == 0 || self.size.height == 0 {
             return Ok(());
         }
@@ -427,6 +552,16 @@ impl RenderContext {
         }
 
         self.last_draw_calls = draw_calls;
+        if let Some(overlay) = overlay {
+            overlay.draw(OverlayTarget {
+                device: &self.device,
+                queue: &self.queue,
+                encoder: &mut encoder,
+                view: &view,
+                size: [self.size.width, self.size.height],
+                format: self.config.format,
+            });
+        }
         self.queue.submit(std::iter::once(encoder.finish()));
         self.queue.present(output);
 
@@ -436,6 +571,27 @@ impl RenderContext {
 
         Ok(())
     }
+}
+
+/// The errors in `info`, one per line group, each prefixed with `line:column:` when it has a
+/// location (`wgpu`'s message already quotes the source with a caret). `None` if there are
+/// no errors.
+fn compilation_errors(info: &wgpu::CompilationInfo) -> Option<String> {
+    let errors: Vec<String> = info
+        .messages
+        .iter()
+        .filter(|m| m.message_type == wgpu::CompilationMessageType::Error)
+        .map(|m| match &m.location {
+            Some(at) => format!(
+                "{}:{}: {}",
+                at.line_number,
+                at.line_position,
+                m.message.trim()
+            ),
+            None => m.message.trim().to_owned(),
+        })
+        .collect();
+    (!errors.is_empty()).then(|| errors.join("\n"))
 }
 
 /// Configures `surface` inside a validation error scope so that a failure (such as a surface
@@ -454,5 +610,73 @@ fn try_configure(
             log::warn!("Surface configuration failed; will retry next frame: {err}");
             false
         }
+    }
+}
+
+#[cfg(test)]
+mod compile_tests {
+    use super::compilation_errors;
+
+    #[test]
+    fn shader_errors_show_line_and_column() {
+        let message = |text: &str, message_type, location| wgpu::CompilationMessage {
+            message: text.into(),
+            message_type,
+            location,
+        };
+        let info = wgpu::CompilationInfo {
+            messages: vec![
+                message(
+                    "\nunknown identifier `foo`\n",
+                    wgpu::CompilationMessageType::Error,
+                    Some(wgpu::SourceLocation {
+                        line_number: 2,
+                        line_position: 13,
+                        offset: 24,
+                        length: 3,
+                    }),
+                ),
+                message(
+                    "only a warning",
+                    wgpu::CompilationMessageType::Warning,
+                    None,
+                ),
+                message("no location", wgpu::CompilationMessageType::Error, None),
+            ],
+        };
+        assert_eq!(
+            compilation_errors(&info).unwrap(),
+            "2:13: unknown identifier `foo`\nno location"
+        );
+        assert_eq!(
+            compilation_errors(&wgpu::CompilationInfo { messages: vec![] }),
+            None
+        );
+    }
+}
+
+#[cfg(all(test, feature = "ecs"))]
+mod tests {
+    use super::*;
+    use strata_core::math::Vec2;
+    use strata_ecs::{Reflect, TypeRegistry, World};
+
+    #[test]
+    fn sprites_are_reflected_and_registered() {
+        let mut sprite = Sprite::new(TextureId(3), Vec2::new(1.0, 2.0), Vec2::splat(8.0));
+        sprite.layer = -2;
+        sprite.color = [0.5, 0.25, 1.0, 1.0];
+        let value = sprite.to_value();
+        assert_eq!(value.get("texture"), Some(&strata_ecs::Value::Int(3)));
+        let back = Sprite::from_value(&value).unwrap();
+        assert_eq!(back.to_value(), value);
+
+        let mut registry = TypeRegistry::new();
+        register_types(&mut registry).unwrap();
+        let mut world = World::new();
+        let entity = world.spawn((sprite,));
+        let registration = registry.get("Sprite").unwrap();
+        assert_eq!(registration.get(&world, entity), Some(value));
+        assert!(register_types(&mut registry).is_err());
     }
 }

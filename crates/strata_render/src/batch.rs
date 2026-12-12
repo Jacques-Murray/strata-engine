@@ -31,6 +31,7 @@ impl Vertex2D {
 
 /// UV rectangle in normalized `[0.0, 1.0]` texture coordinates.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[cfg_attr(feature = "ecs", derive(strata_ecs::Reflect))]
 pub struct UvRect {
     pub min: Vec2,
     pub max: Vec2,
@@ -46,7 +47,12 @@ impl Default for UvRect {
 }
 
 /// A 2D quad draw command submitted to [`SpriteBatcher`].
+///
+/// With the `ecs` feature it is also a reflectable component (see
+/// [`register_types`](crate::register_types)). Its `texture` is a runtime id, so a scene that
+/// stores sprites must be loaded after its textures are created in the same order.
 #[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "ecs", derive(strata_ecs::Reflect))]
 pub struct Sprite {
     pub texture: TextureId,
     pub position: Vec2,

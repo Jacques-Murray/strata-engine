@@ -1,0 +1,21 @@
+[package]
+name = "phase5_editor"
+version.workspace = true
+edition.workspace = true
+# The editor overlay needs Rust 1.95 (egui 0.38).
+rust-version = "1.95"
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+strata_app = { workspace = true, features = ["physics", "assets", "editor"] }
+strata_core = { workspace = true }
+# `#[derive(Reflect)]` expands to paths in `strata_ecs`, so the crate is a direct dependency.
+strata_ecs = { workspace = true }
+env_logger = { workspace = true }
+log = { workspace = true }
+
+[lints]
+workspace = true

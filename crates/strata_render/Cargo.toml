@@ -23,6 +23,9 @@ bevy_mikktspace = { workspace = true }
 strata_ecs = { workspace = true, optional = true }
 strata_assets = { workspace = true, optional = true }
 
+[dev-dependencies]
+naga = { workspace = true }
+
 [features]
 default = []
 ## `Reflect` for [`Sprite`] and `register_types`, so sprites can be saved in scenes and edited

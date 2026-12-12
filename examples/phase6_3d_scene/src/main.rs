@@ -18,8 +18,8 @@ use strata_app::strata_ecs::{
 };
 use strata_app::strata_input::{InputState, KeyCode, MouseButton};
 use strata_app::strata_render::{
-    Camera3D, FlyController, Material, MaterialId, MeshData, MeshId, MeshInstance, OrbitController,
-    SamplerFilter,
+    Camera3D, DirectionalLight, FlyController, Material, MaterialId, MeshData, MeshId,
+    MeshInstance, OrbitController, SamplerFilter,
 };
 use strata_core::Transform3D;
 use strata_core::math::{Quat, Vec2, Vec3};
@@ -149,6 +149,11 @@ fn cell_hash(x: u32, z: u32) -> u32 {
 
 #[allow(clippy::cast_precision_loss)] // Grid coordinates are small.
 fn spawn_scene(world: &mut World, assets: &Assets) {
+    world.spawn((
+        Name("Sun".into()),
+        Transform3D::IDENTITY,
+        DirectionalLight::default(),
+    ));
     world.spawn((
         Name("Ground".into()),
         Transform3D::IDENTITY,

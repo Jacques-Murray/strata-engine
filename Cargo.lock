@@ -2944,6 +2944,7 @@ dependencies = [
  "glam",
  "image",
  "log",
+ "naga",
  "pollster",
  "strata_assets",
  "strata_core",

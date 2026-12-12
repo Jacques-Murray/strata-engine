@@ -19,6 +19,7 @@ pub mod camera;
 pub mod camera3d;
 #[cfg(feature = "assets")]
 mod gpu_assets;
+pub mod light;
 pub mod mesh;
 mod overlay;
 mod renderer3d;
@@ -27,12 +28,15 @@ pub mod texture;
 pub use batch::{DrawRun, Sprite, SpriteBatcher, UvRect, Vertex2D};
 pub use camera::{Camera2D, CameraGpu};
 pub use camera3d::{Camera3D, Camera3DUniform, FlyController, Frustum, OrbitController};
+pub use light::{
+    AmbientLight, DirectionalLight, Lights, MAX_DIRECTIONAL_LIGHTS, MAX_POINT_LIGHTS, PointLight,
+};
 pub use mesh::{BoundingSphere, MeshData, MeshError, MeshId, Vertex3D};
 pub use overlay::{FrameOverlay, OverlayTarget};
 pub use renderer3d::{
     DEPTH_FORMAT, MESH_SHADER, Material, MaterialId, MeshDraw, RenderStats, Scene3D,
 };
-pub use texture::{Rgba8Image, SamplerFilter, Texture2D, TextureId};
+pub use texture::{ColorSpace, Rgba8Image, SamplerFilter, Texture2D, TextureId};
 /// The `wgpu` version the renderer uses, for code that draws through [`FrameOverlay`].
 pub use wgpu;
 
@@ -40,8 +44,9 @@ pub use wgpu;
 /// must keep its entry points (`vs_main`, `fs_main`), vertex inputs and bind groups.
 pub const SPRITE_SHADER: &str = include_str!("sprite_2d.wgsl");
 
-/// Registers the reflectable render components: [`Sprite`] as `"Sprite"` and [`MeshInstance`]
-/// as `"MeshInstance"`.
+/// Registers the reflectable render components: [`Sprite`] as `"Sprite"`, [`MeshInstance`]
+/// as `"MeshInstance"`, [`DirectionalLight`] as `"DirectionalLight"` and [`PointLight`] as
+/// `"PointLight"`.
 ///
 /// # Errors
 /// Returns a [`RegistrationError`](strata_ecs::RegistrationError) if the name or type is
@@ -52,6 +57,8 @@ pub fn register_types(
 ) -> Result<(), strata_ecs::RegistrationError> {
     registry.register::<Sprite>("Sprite")?;
     registry.register::<MeshInstance>("MeshInstance")?;
+    registry.register::<DirectionalLight>("DirectionalLight")?;
+    registry.register::<PointLight>("PointLight")?;
     Ok(())
 }
 
@@ -316,6 +323,38 @@ impl RenderContext {
         Ok(id)
     }
 
+    /// Registers a raw RGBA8 texture of linear data, sampled as stored rather than decoded
+    /// from sRGB: normal, metallic-roughness and occlusion maps.
+    ///
+    /// # Errors
+    /// As [`RenderContext::create_texture_rgba8`].
+    pub fn create_linear_texture_rgba8(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        filter: SamplerFilter,
+        label: Option<&str>,
+    ) -> Result<TextureId, String> {
+        let id = self.next_texture_id()?;
+        let tex = Texture2D::from_rgba8_in(
+            &self.device,
+            &self.queue,
+            &self.texture_bind_group_layout,
+            id,
+            Rgba8Image {
+                width,
+                height,
+                pixels: rgba,
+            },
+            filter,
+            ColorSpace::Linear,
+            label,
+        )?;
+        self.textures.push(tex);
+        Ok(id)
+    }
+
     /// Decodes encoded PNG/JPEG bytes, uploads to GPU, and returns its [`TextureId`].
     ///
     /// # Errors
@@ -341,8 +380,9 @@ impl RenderContext {
         Ok(id)
     }
 
-    /// Replaces the pixels (and size) of an existing texture, keeping its [`TextureId`], so
-    /// sprites that use it show the new image from the next frame on.
+    /// Replaces the pixels (and size) of an existing texture, keeping its [`TextureId`] and
+    /// colour space, so sprites and materials that use it show the new image from the next
+    /// frame on.
     ///
     /// # Errors
     /// Returns an error string if `id` is unknown or the pixel data is invalid; the old
@@ -358,13 +398,14 @@ impl RenderContext {
         if index >= self.textures.len() {
             return Err(format!("Unknown texture {id:?}"));
         }
-        let tex = Texture2D::from_rgba8(
+        let tex = Texture2D::from_rgba8_in(
             &self.device,
             &self.queue,
             &self.texture_bind_group_layout,
             id,
             image,
             filter,
+            self.textures[index].color_space,
             label,
         )?;
         self.textures[index] = tex;

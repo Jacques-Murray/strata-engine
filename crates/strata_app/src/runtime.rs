@@ -5,7 +5,8 @@ use crate::{EngineConfig, Renderer2D};
 use std::sync::Arc;
 use strata_core::{Clock, FixedTimestep, TimestepError};
 use strata_render::{
-    Camera2D, Camera3D, FrameOverlay, MeshDraw, RenderContext, Scene3D, Sprite, SpriteBatcher,
+    Camera2D, Camera3D, FrameOverlay, Lights, MeshDraw, RenderContext, Scene3D, Sprite,
+    SpriteBatcher,
 };
 use winit::dpi::PhysicalSize;
 use winit::event_loop::ActiveEventLoop;
@@ -25,6 +26,8 @@ pub struct Runtime {
     pub camera3d: Option<Camera3D>,
     /// Meshes to draw this frame. Capacity is retained across frames.
     pub queued_meshes: Vec<MeshDraw>,
+    /// The 3D lights. They persist between frames; `EcsApp` refills them every frame.
+    pub lights: Lights,
     window: Option<Arc<Window>>,
     renderer: Option<RenderContext>,
 }
@@ -41,6 +44,7 @@ impl Runtime {
             queued_sprites: Vec::with_capacity(INITIAL_SPRITE_CAPACITY),
             camera3d: None,
             queued_meshes: Vec::new(),
+            lights: Lights::sun(),
             window: None,
             renderer: None,
         })
@@ -84,6 +88,7 @@ impl Runtime {
             queued_sprites: &mut self.queued_sprites,
             camera3d: &mut self.camera3d,
             queued_meshes: &mut self.queued_meshes,
+            lights: &mut self.lights,
         })
     }
 
@@ -119,6 +124,7 @@ impl Runtime {
         let scene = self.camera3d.as_ref().map(|camera| Scene3D {
             camera,
             draws: &self.queued_meshes,
+            lights: &self.lights,
         });
         let result = renderer.render_scene(
             wgpu::Color { r, g, b, a },

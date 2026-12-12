@@ -58,6 +58,8 @@ notify = "8.2"
 tempfile = "3"
 # Tangent generation for meshes without tangents (FR-6.3).
 bevy_mikktspace = "1.0"
+# Validates the WGSL shaders in tests, without a GPU. Same version as `wgpu`'s own.
+naga = { version = "31.0", features = ["wgsl-in"] }
 # Editor only (Rust 1.95). egui: `bytemuck` to upload vertices, `default_fonts` for text.
 # egui-winit: clipboard and both Linux window systems; no opening links in a browser.
 egui = { version = "0.38", default-features = false, features = [

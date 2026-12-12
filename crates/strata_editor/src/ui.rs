@@ -255,6 +255,14 @@ impl EditorUi {
                 ui.label("Draw calls");
                 ui.monospace(self.last.draw_calls.to_string());
                 ui.end_row();
+                if self.last.meshes_drawn + self.last.meshes_culled > 0 {
+                    ui.label("Meshes");
+                    ui.monospace(format!(
+                        "{} drawn, {} culled",
+                        self.last.meshes_drawn, self.last.meshes_culled
+                    ));
+                    ui.end_row();
+                }
                 ui.label("Entities");
                 ui.monospace(world.iter_entities().count().to_string());
                 ui.end_row();

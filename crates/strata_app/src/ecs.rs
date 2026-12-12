@@ -5,8 +5,9 @@
 //! 1. [`Stage::First`]
 //! 2. [`Stage::FixedUpdate`], zero or more times (one per fixed tick)
 //! 3. [`Stage::Update`]
-//! 4. [`Stage::Render`]: systems push sprites into [`SpriteQueue`] and may move the
-//!    [`Camera2D`] resource. Gameplay systems never touch the GPU.
+//! 4. [`Stage::Render`]: systems push sprites into [`SpriteQueue`] (and meshes into
+//!    [`MeshQueue`]) and may move the [`Camera2D`] (and [`Camera3D`]) resource. Gameplay
+//!    systems never touch the GPU.
 //! 5. [`Stage::Last`]
 //!
 //! [`Stage::Startup`] runs once, after the window and GPU exist and the [`EcsApp::on_init`]
@@ -21,6 +22,11 @@
 //! window before each fixed tick, and cleared at the end of each frame (see
 //! [`Events`](strata_ecs::Events)).
 //!
+//! [`EcsApp::add_3d`] turns on 3D drawing: a [`Camera3D`] resource, a [`MeshQueue`], and a
+//! built-in [`Stage::Render`] system that queues every entity with a
+//! [`Transform3D`] and a [`MeshInstance`]. The meshes are drawn
+//! first, then the sprites on top.
+//!
 //! With the `physics` feature, [`EcsApp::add_physics`] adds the `strata_physics` step to
 //! `FixedUpdate`. With the `audio` feature, [`EcsApp::add_audio`] adds an
 //! [`AudioEngine`](strata_audio::AudioEngine) and runs positional audio in `Last`. With the
@@ -34,9 +40,11 @@ use crate::runtime::Runtime;
 use crate::{EngineConfig, Renderer2D};
 use std::time::Duration;
 use strata_core::TimestepError;
+use strata_core::Transform3D;
 use strata_ecs::{IntoSystem, Schedule, Stage, SystemError, World};
+use strata_ecs::{Query, ResMut};
 use strata_input::{InputPhase, InputState};
-use strata_render::{Camera2D, Sprite};
+use strata_render::{Camera2D, Camera3D, MeshDraw, MeshInstance, Sprite};
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
@@ -150,6 +158,55 @@ impl SpriteQueue {
     pub fn is_empty(&self) -> bool {
         self.sprites.is_empty()
     }
+}
+
+/// Meshes to draw this frame. [`Stage::Render`] systems push into it (the system added by
+/// [`EcsApp::add_3d`] pushes every [`MeshInstance`]); the app hands it to the renderer and
+/// clears it every frame. Capacity is reused across frames.
+#[derive(Debug, Default)]
+pub struct MeshQueue {
+    draws: Vec<MeshDraw>,
+}
+
+impl MeshQueue {
+    /// Queues a mesh.
+    pub fn push(&mut self, draw: MeshDraw) {
+        self.draws.push(draw);
+    }
+
+    /// Number of queued meshes.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.draws.len()
+    }
+
+    /// Whether no meshes are queued.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.draws.is_empty()
+    }
+
+    /// The queued meshes.
+    #[must_use]
+    pub fn draws(&self) -> &[MeshDraw] {
+        &self.draws
+    }
+}
+
+/// The [`Stage::Render`] system [`EcsApp::add_3d`] adds: queues every entity with a
+/// [`Transform3D`] and a [`MeshInstance`].
+#[allow(clippy::needless_pass_by_value)] // System parameters are taken by value.
+pub fn queue_mesh_instances(
+    mut queue: ResMut<MeshQueue>,
+    mut meshes: Query<(&Transform3D, &MeshInstance)>,
+) {
+    meshes.for_each(|(transform, instance)| {
+        queue.push(MeshDraw {
+            mesh: instance.mesh,
+            material: instance.material,
+            transform: transform.matrix(),
+        });
+    });
 }
 
 /// Background colour as normalized RGBA.
@@ -291,6 +348,24 @@ impl EcsApp {
     ) -> &mut Self {
         self.init_hooks.push(Box::new(hook));
         self
+    }
+
+    /// Turns on 3D drawing: inserts a [`Camera3D`] resource (unless present; it is resized
+    /// with the window) and a [`MeshQueue`], and registers [`queue_mesh_instances`] in
+    /// [`Stage::Render`]. Create meshes and materials in an [`EcsApp::on_init`] hook and
+    /// spawn entities with a [`Transform3D`] and a [`MeshInstance`]. Remove the `Camera3D`
+    /// resource to stop drawing in 3D.
+    ///
+    /// # Errors
+    /// Never fails in practice; returns the [`SystemError`] of registration for uniformity.
+    pub fn add_3d(&mut self) -> Result<&mut Self, SystemError> {
+        if !self.world.contains_resource::<Camera3D>() {
+            self.world.insert_resource(Camera3D::default());
+        }
+        if !self.world.contains_resource::<MeshQueue>() {
+            self.world.insert_resource(MeshQueue::default());
+        }
+        self.add_system(Stage::Render, queue_mesh_instances)
     }
 
     /// Adds 2D physics: inserts [`PhysicsSettings`](strata_physics::PhysicsSettings) (with
@@ -463,6 +538,10 @@ impl EcsApp {
         // Hooks may have moved the camera through the renderer; the resource is authoritative
         // from now on.
         self.world.insert_resource(self.runtime.camera.clone());
+        let viewport = self.runtime.camera.viewport_size();
+        if let Some(camera) = self.world.resource_mut::<Camera3D>() {
+            camera.viewport = viewport;
+        }
 
         let result = self.schedule.run_stage(Stage::Startup, &mut self.world);
         self.report(result);
@@ -515,9 +594,12 @@ impl EcsApp {
         ) else {
             return;
         };
+        let render = context.last_stats();
         let stats = strata_editor::FrameStats {
             frame_time,
-            draw_calls: context.last_draw_calls(),
+            draw_calls: render.draw_calls,
+            meshes_drawn: render.meshes_drawn,
+            meshes_culled: render.meshes_culled,
         };
         editor.update(window, &mut self.world, stats);
     }
@@ -572,6 +654,20 @@ impl EcsApp {
             std::mem::swap(&mut queue.sprites, &mut self.runtime.queued_sprites);
             queue.sprites.clear();
         }
+        match (
+            self.world.resource::<Camera3D>(),
+            self.runtime.camera3d.as_mut(),
+        ) {
+            (Some(camera), Some(current)) => current.clone_from(&camera),
+            (Some(camera), None) => self.runtime.camera3d = Some(camera.clone()),
+            (None, _) => self.runtime.camera3d = None,
+        }
+        if let Some(queue) = self.world.resource_mut::<MeshQueue>() {
+            std::mem::swap(&mut queue.draws, &mut self.runtime.queued_meshes);
+            queue.draws.clear();
+        } else {
+            self.runtime.queued_meshes.clear();
+        }
 
         let result = self.schedule.run_stage(Stage::Last, &mut self.world);
         self.report(result);
@@ -617,6 +713,9 @@ impl ApplicationHandler for EcsApp {
                 if let Some(camera) = self.world.resource_mut::<Camera2D>() {
                     camera.resize(size.width, size.height);
                 }
+                if let Some(camera) = self.world.resource_mut::<Camera3D>() {
+                    camera.resize(size.width, size.height);
+                }
             }
             WindowEvent::RedrawRequested => self.frame(event_loop),
             _ => {}
@@ -629,8 +728,8 @@ impl ApplicationHandler for EcsApp {
 }
 
 /// The registry [`EcsApp::add_assets`] and [`EcsApp::add_editor`] insert: the engine's
-/// reflectable components (`Transform2D`, `Sprite`, and with the `physics` feature
-/// `RigidBody` and `Collider`).
+/// reflectable components (`Transform2D`, `Transform3D`, `Sprite`, `MeshInstance`, and with
+/// the `physics` feature `RigidBody` and `Collider`).
 #[must_use]
 pub fn engine_type_registry() -> strata_ecs::TypeRegistry {
     let mut registry = strata_ecs::TypeRegistry::with_core_types();

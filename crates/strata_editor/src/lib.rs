@@ -43,8 +43,12 @@ pub const TOGGLE_KEY: KeyCode = KeyCode::F12;
 pub struct FrameStats {
     /// Time since the previous frame.
     pub frame_time: Duration,
-    /// GPU draw calls issued for the previous frame's sprites.
+    /// GPU draw calls issued for the previous frame (meshes and sprites).
     pub draw_calls: u32,
+    /// Meshes drawn in the previous frame.
+    pub meshes_drawn: u32,
+    /// Meshes the previous frame skipped because they were outside the view (FR-6.5).
+    pub meshes_culled: u32,
 }
 
 /// The editor overlay: input handling, panels and drawing.

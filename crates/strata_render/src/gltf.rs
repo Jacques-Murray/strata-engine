@@ -360,7 +360,8 @@ fn read_material(material: gltf::Material<'_>) -> GltfMaterial {
     }
 }
 
-/// Reads one primitive as a triangle mesh; `Ok(None)` for points and lines.
+/// Reads one primitive as a triangle mesh; `Ok(None)` for points, lines and primitives
+/// without a whole triangle.
 fn read_primitive(
     primitive: &gltf::Primitive<'_>,
     buffers: &[gltf::buffer::Data],
@@ -404,7 +405,14 @@ fn read_primitive(
             .unwrap_or_default(),
         indices,
     };
-    mesh.validate().map_err(|e| e.to_string())?;
+    match mesh.validate() {
+        Ok(()) => {}
+        Err(crate::MeshError::Empty) => {
+            log::warn!("glTF primitive without triangles; skipped");
+            return Ok(None);
+        }
+        Err(e) => return Err(e.to_string()),
+    }
     if mesh.normals.is_empty() {
         // Flat shading: give every triangle its own vertices, then their shared normal.
         mesh = unweld(&mesh);
@@ -813,7 +821,8 @@ mod tests {
     #[test]
     fn a_gltf_reads_external_buffers_next_to_it() {
         let dir = tempfile::tempdir().unwrap();
-        // A strip of two triangles with normals, a line primitive (skipped) and no material.
+        // A strip of two triangles with normals and no material; a line primitive and a strip
+        // too short for a triangle, both skipped.
         let mut bin = floats(&[
             0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 0.0, // positions
         ]);
@@ -824,12 +833,15 @@ mod tests {
             "nodes": [{ "mesh": 0 }],
             "meshes": [{ "primitives": [
                 { "attributes": { "POSITION": 0, "NORMAL": 1 }, "mode": 5 },
-                { "attributes": { "POSITION": 0 }, "mode": 1 }
+                { "attributes": { "POSITION": 0 }, "mode": 1 },
+                { "attributes": { "POSITION": 2 }, "mode": 5 }
             ] }],
             "accessors": [
                 { "bufferView": 0, "componentType": 5126, "count": 4, "type": "VEC3",
                   "min": [0, 0, 0], "max": [1, 1, 0] },
-                { "bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3" }
+                { "bufferView": 1, "componentType": 5126, "count": 4, "type": "VEC3" },
+                { "bufferView": 0, "componentType": 5126, "count": 2, "type": "VEC3",
+                  "min": [0, 0, 0], "max": [1, 0, 0] }
             ],
             "bufferViews": [
                 { "buffer": 0, "byteOffset": 0, "byteLength": 48 },
@@ -844,7 +856,11 @@ mod tests {
         // No scenes: every parentless node is a root.
         assert_eq!(model.roots, [0]);
         let primitives = &model.meshes[0].primitives;
-        assert_eq!(primitives.len(), 1, "the line primitive is skipped");
+        assert_eq!(
+            primitives.len(),
+            1,
+            "the line and the short strip are skipped"
+        );
         assert_eq!(primitives[0].mesh.indices, [0, 1, 2, 1, 3, 2]);
         assert_eq!(
             primitives[0].mesh.normals.len(),

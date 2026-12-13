@@ -8,8 +8,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Added
 
-- **v1 hardening: performance requirements verified**
+- **v1 hardening: performance and coverage requirements verified**
   - `BENCHMARKS.md` and a `criterion` benchmark (`cargo bench -p strata_app --features ecs --bench frame`) for NFR-5.1. An ECS frame plus batching of 10,000 sprites takes about 0.88 ms on the reference machine, under the 2.0 ms budget.
+  - A `coverage` CI job for NFR-5.6: `cargo llvm-cov` must report at least 80 % line coverage for each headless crate (`strata_core`, `strata_ecs`, `strata_input`, `strata_physics`, `strata_assets`). New `strata_core` tests cover `Clock`, `TimestepError`'s message and the default `GameLogic` hooks (63 % → 98 % of `lib.rs`).
   - Allocation-counting tests for NFR-5.3. A warmed-up headless `EcsApp` frame allocates nothing, with 10,000 sprites, physics, meshes, models and lights; nor does the CPU side of the sprite batcher and the 3D pass. `allocation-counter` provides the counting allocator, so no `unsafe` is needed.
 - **Phase 6, part 2: glTF models, PBR materials and lights** (`strata_render` 3D)
   - Metallic-roughness PBR mesh shader (FR-6.4): GGX, height-correlated Smith visibility and Schlick Fresnel over Lambertian diffuse; a sky/ground ambient term with an analytic environment BRDF; Khronos PBR Neutral tone mapping. It replaces the temporary key-light shader.

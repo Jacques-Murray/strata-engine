@@ -589,7 +589,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 ```
 
-Clippy runs with `all` and `pedantic` enabled at the workspace level. CI also runs the tests on Linux, Windows and macOS, builds the rustdoc with warnings as errors, checks the build on the MSRV (1.87, without the editor and the examples that use it) and those on Rust 1.95, and verifies that the headless crates never depend on `winit` or `wgpu`. Planned quality gates include ≥ 80 % line coverage for headless crates (`cargo llvm-cov`).
+Clippy runs with `all` and `pedantic` enabled at the workspace level. CI also runs the tests on Linux, Windows and macOS, builds the rustdoc with warnings as errors, checks the build on the MSRV (1.87, without the editor and the examples that use it) and those on Rust 1.95, and verifies that the headless crates never depend on `winit` or `wgpu`, and checks that each headless crate keeps at least 80 % line coverage (`cargo llvm-cov`).
 
 ### Pinned dependency versions
 

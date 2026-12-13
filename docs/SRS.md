@@ -1,8 +1,8 @@
 # Software Requirements Specification (SRS)
 
 **Project:** Strata Engine
-**Document Version:** 1.7
-**Date:** December 12, 2026
+**Document Version:** 1.10
+**Date:** December 13, 2026
 **Author:** Jacques Murray
 **Status:** Baseline Architecture & Phased Specification
 
@@ -21,6 +21,7 @@
 | 1.6 | 2026-12-12 | Phase 5 (editor and GPU hot reload): locked `egui` and `egui-winit` at 0.38.0 in §1.4.1. FR-5.5 names the editor's own renderer in place of `egui-wgpu`. FR-5.2 adds a polling watcher for file systems that do not report changes. NFR-5.5 takes the line and column from the shader's compilation info. §4.1: releases of keys and buttons the game holds still reach it while the overlay has focus. |
 | 1.7 | 2026-12-12 | Phase 6 (3D core): locked `bevy_mikktspace` 1.0.0 in §1.4.1 for FR-6.3 tangents (`mikktspace` 0.3 needs `glam` 0.15 or `nalgebra` 0.26); §2.2.1 adds it to `strata_render`. FR-6.1 notes the controllers take plain input deltas; FR-6.3 fixes the tangent handedness to glTF's; FR-6.5 adds instanced drawing of draws sorted by material and mesh. |
 | 1.9 | 2026-12-12 | v1 hardening: NFR-5.1 and NFR-5.3 are now verified (`BENCHMARKS.md`, a frame benchmark and allocation-counting tests). Locked `criterion` and `allocation-counter` in §1.4.1. NFR-5.3's counting allocator comes from a crate, so engine code stays free of `unsafe`. |
+| 1.10 | 2026-12-13 | v1 hardening: NFR-5.6 is enforced in CI per crate and now covers `strata_assets`, the fifth headless crate. |
 | 1.8 | 2026-12-12 | Phase 6 (glTF and PBR): locked `gltf` 1.4.1 (FR-6.3) and the `naga` 31.0.1 dev-dependency (shader validation in tests) in §1.4.1; §2.2.1 adds `gltf` to `strata_render` and the `gltf` feature to `strata_app`. FR-6.3 states what the loader reads, computes missing normals flat (as glTF requires) and generates tangents only for normal-mapped primitives. FR-6.4 fixes the light limits, the ambient term, tone mapping and texture colour spaces. FR-6.5 keeps the front faces of mirroring transforms. |
 
 ---
@@ -326,7 +327,7 @@ Extends the rendering pipeline from 2D orthographic quads to full 3D perspective
 
 ### 5.3 Maintainability & Quality Assurance
 
-- **NFR-5.6 (Test Coverage):** The headless crates (`strata_core`, `strata_ecs`, `strata_physics`, `strata_input`) must maintain $\ge 80\%$ line coverage, measured with `cargo llvm-cov` and executable via `cargo test`.
+- **NFR-5.6 (Test Coverage):** Each headless crate (`strata_core`, `strata_ecs`, `strata_physics`, `strata_input`, `strata_assets`) must maintain $\ge 80\%$ line coverage on its own tests, measured with `cargo llvm-cov` and executable via `cargo test`. CI fails if any crate falls below it.
 - **NFR-5.7 (Lint & Format Compliance):** All code must pass `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings`.
 - **NFR-5.8 (Unsafe Audit):** `cargo miri test -p strata_ecs` passes in CI; no crate other than those listed in §2.5 contains `unsafe`.
 - **NFR-5.9 (Dependency Graph):** CI fails if a crate gains a dependency edge not permitted by §2.2.1.

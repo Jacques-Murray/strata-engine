@@ -123,3 +123,23 @@ jobs:
               exit 1
             fi
           done
+
+  coverage:
+    name: Coverage (NFR-5.6)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
+      # Each headless crate must keep at least 80 % line coverage on its own, so a well-tested
+      # crate cannot hide a poorly tested one.
+      - name: Check line coverage per crate
+        run: |
+          for crate in strata_core strata_ecs strata_input strata_physics strata_assets; do
+            echo "::group::$crate"
+            cargo llvm-cov -p "$crate" --locked --summary-only --fail-under-lines 80
+            echo "::endgroup::"
+          done

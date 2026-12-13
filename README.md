@@ -548,7 +548,7 @@ strata-engine/
 
 ### Dependency graph
 
-Crates may depend only along the edges listed in [SRS §2.2.1](docs/SRS.md#221-dependency-graph-normative). Any other edge is a defect.
+Crates may depend only along the edges listed in [SRS §2.2.1](docs/SRS.md#221-dependency-graph-normative). Any other edge is a defect, and CI rejects it.
 
 ```text
 strata_core    → glam, log                         (no winit, no wgpu)
@@ -589,7 +589,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 ```
 
-Clippy runs with `all` and `pedantic` enabled at the workspace level. CI also runs the tests on Linux, Windows and macOS, builds the rustdoc with warnings as errors, checks the build on the MSRV (1.87, without the editor and the examples that use it) and those on Rust 1.95, and verifies that the headless crates never depend on `winit` or `wgpu`, and checks that each headless crate keeps at least 80 % line coverage (`cargo llvm-cov`).
+Clippy runs with `all` and `pedantic` enabled at the workspace level. CI also runs the tests on Linux, Windows and macOS, builds the rustdoc with warnings as errors, checks the build on the MSRV (1.87, without the editor and the examples that use it) and those on Rust 1.95, and verifies that the headless crates never depend on `winit` or `wgpu`, checks every dependency edge against [SRS §2.2.1](docs/SRS.md#221-dependency-graph-normative) (`python3 scripts/check_dependency_graph.py`), runs `strata_ecs`'s tests under Miri, and checks that each headless crate keeps at least 80 % line coverage (`cargo llvm-cov`).
 
 ### Pinned dependency versions
 

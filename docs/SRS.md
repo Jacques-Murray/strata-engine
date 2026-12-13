@@ -1,7 +1,7 @@
 # Software Requirements Specification (SRS)
 
 **Project:** Strata Engine
-**Document Version:** 1.10
+**Document Version:** 1.11
 **Date:** December 13, 2026
 **Author:** Jacques Murray
 **Status:** Baseline Architecture & Phased Specification
@@ -22,6 +22,7 @@
 | 1.7 | 2026-12-12 | Phase 6 (3D core): locked `bevy_mikktspace` 1.0.0 in §1.4.1 for FR-6.3 tangents (`mikktspace` 0.3 needs `glam` 0.15 or `nalgebra` 0.26); §2.2.1 adds it to `strata_render`. FR-6.1 notes the controllers take plain input deltas; FR-6.3 fixes the tangent handedness to glTF's; FR-6.5 adds instanced drawing of draws sorted by material and mesh. |
 | 1.9 | 2026-12-12 | v1 hardening: NFR-5.1 and NFR-5.3 are now verified (`BENCHMARKS.md`, a frame benchmark and allocation-counting tests). Locked `criterion` and `allocation-counter` in §1.4.1. NFR-5.3's counting allocator comes from a crate, so engine code stays free of `unsafe`. |
 | 1.10 | 2026-12-13 | v1 hardening: NFR-5.6 is enforced in CI per crate and now covers `strata_assets`, the fifth headless crate. |
+| 1.11 | 2026-12-13 | v1 hardening: §2.2.1 lists every direct dependency of every workspace crate (adding `log`, `glam`, `bytemuck` and `egui-winit` where used, `kira` for the audio backend, and the examples), marks optional ones with `?`, and is checked in CI against `cargo metadata` (NFR-5.9). NFR-5.8: Miri runs on `strata_ecs` in CI. |
 | 1.8 | 2026-12-12 | Phase 6 (glTF and PBR): locked `gltf` 1.4.1 (FR-6.3) and the `naga` 31.0.1 dev-dependency (shader validation in tests) in §1.4.1; §2.2.1 adds `gltf` to `strata_render` and the `gltf` feature to `strata_app`. FR-6.3 states what the loader reads, computes missing normals flat (as glTF requires) and generates tangents only for normal-mapped primitives. FR-6.4 fixes the light limits, the ambient term, tone mapping and texture colour spaces. FR-6.5 keeps the front faces of mirroring transforms. |
 
 ---
@@ -142,23 +143,23 @@ strata-engine/
 
 #### 2.2.1 Dependency Graph (normative)
 
-Arrows mean "may depend on". Any edge not listed is prohibited and enforced in CI (e.g. `cargo deny` bans or a `cargo metadata` check).
+Arrows mean "may depend on". The list names every direct dependency (normal and build) of every workspace crate, engine crates first; dev-dependencies are not edges, since they never reach a game. A `?` marks a dependency that may only be optional, behind a Cargo feature. `phase*` covers the example binaries. Any edge not listed is prohibited, and CI enforces this: `scripts/check_dependency_graph.py` reads this block and compares it with `cargo metadata` (NFR-5.9).
 
 ```text
-strata_core      → (glam, log)                               # no winit, no wgpu
-strata_ecs       → strata_core, strata_ecs_macros            # no winit, no wgpu
-strata_ecs_macros → (syn, quote, proc-macro2)                # proc-macro crate
-strata_input     → strata_core                               # own KeyCode/MouseButton/GamepadButton enums; no winit
-strata_physics   → strata_core, strata_ecs
-strata_audio     → strata_core, strata_ecs (+ audio backend)
-strata_assets    → strata_core, strata_ecs (+ serde, ron, image, notify)   # no winit, no wgpu
-strata_render    → strata_core, strata_ecs, strata_assets (+ wgpu, winit, image, bytemuck, pollster, bevy_mikktspace, gltf)
-strata_editor    → strata_render, strata_ecs, strata_input (+ egui)
-strata_app       → strata_core, strata_render, strata_input (+ winit, wgpu, gilrs, pollster)
-                   optional features: "ecs", "physics", "audio", "assets", "gltf", "editor"
+strata_core       → glam                                                     # no winit, no wgpu
+strata_ecs        → strata_core, strata_ecs_macros                           # no winit, no wgpu
+strata_ecs_macros → proc-macro2, quote, syn                                  # proc-macro crate
+strata_input      → strata_core                                              # own KeyCode/MouseButton/GamepadButton enums; no winit
+strata_physics    → strata_core, strata_ecs
+strata_audio      → strata_core, strata_ecs, kira, log
+strata_assets     → strata_core, strata_ecs, image, log, notify?, ron, serde   # no winit, no wgpu
+strata_render     → strata_core, strata_ecs?, strata_assets?, wgpu, winit, bevy_mikktspace, bytemuck, glam, gltf?, image, log, pollster
+strata_editor     → strata_render, strata_ecs, strata_input, bytemuck, egui, egui-winit, log
+strata_app        → strata_core, strata_render, strata_input?, strata_ecs?, strata_physics?, strata_audio?, strata_assets?, strata_editor?, gilrs?, log, pollster, wgpu, winit
+phase*            → strata_app, strata_core, strata_ecs, strata_input, env_logger, image, log
 ```
 
-`strata_render` depends on `winit` only to obtain a surface target (`Arc<Window>`) and its physical size; it does not process OS events. `strata_app` translates `winit` and `gilrs` events into `strata_input` types. Each `phaseN_*` example enables only the `strata_app` features its phase needs, so `phase1_window` does not compile `egui`, physics, or audio.
+`strata_app`'s optional dependencies sit behind its features: `ecs` (`strata_ecs`, `strata_input`, `gilrs`), `physics`, `audio`, `assets`, `gltf` and `editor`. `strata_render` depends on `winit` only to obtain a surface target (`Arc<Window>`) and its physical size; it does not process OS events. `strata_app` translates `winit` and `gilrs` events into `strata_input` types. Each `phaseN_*` example enables only the `strata_app` features its phase needs, so `phase1_window` does not compile `egui`, physics, or audio.
 
 ### 2.3 User Classes and Characteristics
 
@@ -329,7 +330,7 @@ Extends the rendering pipeline from 2D orthographic quads to full 3D perspective
 
 - **NFR-5.6 (Test Coverage):** Each headless crate (`strata_core`, `strata_ecs`, `strata_physics`, `strata_input`, `strata_assets`) must maintain $\ge 80\%$ line coverage on its own tests, measured with `cargo llvm-cov` and executable via `cargo test`. CI fails if any crate falls below it.
 - **NFR-5.7 (Lint & Format Compliance):** All code must pass `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings`.
-- **NFR-5.8 (Unsafe Audit):** `cargo miri test -p strata_ecs` passes in CI; no crate other than those listed in §2.5 contains `unsafe`.
+- **NFR-5.8 (Unsafe Audit):** `cargo miri test -p strata_ecs` passes in CI (on nightly, which Miri needs); no crate other than those listed in §2.5 contains `unsafe`.
 - **NFR-5.9 (Dependency Graph):** CI fails if a crate gains a dependency edge not permitted by §2.2.1.
 
 ---

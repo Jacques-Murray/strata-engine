@@ -107,14 +107,35 @@ jobs:
           cargo check -p strata_editor -p strata_app -p phase5_editor -p phase6_3d_scene
           --all-targets --all-features --locked
 
+  dependency-graph:
+    name: Dependency graph (NFR-5.9)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      # Every direct dependency of every workspace crate must be listed in SRS §2.2.1.
+      - run: python3 scripts/check_dependency_graph.py
+
+  miri:
+    name: Miri (NFR-5.8)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo miri setup
+      - run: cargo miri test -p strata_ecs --locked
+
   headless:
     name: Headless crates (SRS §2.5)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      # Headless crates must never depend on winit or wgpu, so their tests run without a GPU or
-      # a display server.
+      # Headless crates must never depend on winit or wgpu, even indirectly, so their tests run
+      # without a GPU or a display server. (The dependency-graph job checks direct edges.)
       - name: Check dependency graph
         run: |
           for crate in strata_core strata_ecs strata_ecs_macros strata_input strata_physics strata_assets; do

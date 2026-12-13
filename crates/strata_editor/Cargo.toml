@@ -21,6 +21,7 @@ log = { workspace = true }
 
 [dev-dependencies]
 strata_core = { workspace = true }
+pollster = { workspace = true }
 
 [lints]
 workspace = true

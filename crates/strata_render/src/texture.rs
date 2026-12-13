@@ -253,9 +253,7 @@ impl Texture2D {
         filter: SamplerFilter,
         label: Option<&str>,
     ) -> Result<Self, String> {
-        let img = image::load_from_memory(bytes)
-            .map_err(|e| format!("Failed to decode image bytes: {e}"))?
-            .to_rgba8();
+        let img = decode_rgba8(bytes)?;
         let (width, height) = img.dimensions();
         Self::from_rgba8(
             device,
@@ -271,6 +269,49 @@ impl Texture2D {
             label,
         )
     }
+}
+
+/// Decodes PNG or JPEG bytes to RGBA8.
+pub(crate) fn decode_rgba8(bytes: &[u8]) -> Result<image::RgbaImage, String> {
+    image::load_from_memory(bytes)
+        .map(|image| image.to_rgba8())
+        .map_err(|e| format!("Failed to decode image bytes: {e}"))
+}
+
+/// Reads an RGBA8 texture back from the GPU, row by row without padding. Its width times 4
+/// must be a multiple of 256 bytes.
+#[cfg(test)]
+pub(crate) fn read_rgba8(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+) -> Vec<u8> {
+    let (width, height) = (texture.width(), texture.height());
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Readback"),
+        size: u64::from(width * height * 4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+        },
+        texture.size(),
+    );
+    queue.submit([encoder.finish()]);
+    readback
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    readback.slice(..).get_mapped_range().unwrap().to_vec()
 }
 
 #[cfg(test)]

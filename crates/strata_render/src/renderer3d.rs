@@ -234,6 +234,8 @@ impl InstanceRaw {
 }
 
 struct GpuMesh {
+    /// Kept to upload the mesh again to a new device (NFR-5.4).
+    data: MeshData,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
@@ -288,6 +290,8 @@ pub(crate) struct Renderer3D {
     visible: Vec<Visible>,
     instances: Vec<InstanceRaw>,
     batches: Vec<Batch>,
+    /// The source of a shader that replaced [`MESH_SHADER`], if any.
+    shader: Option<String>,
 }
 
 /// The built-in 3D mesh shader. A replacement passed to
@@ -398,7 +402,34 @@ impl Renderer3D {
             visible: Vec::with_capacity(INITIAL_INSTANCES),
             instances: Vec::with_capacity(INITIAL_INSTANCES),
             batches: Vec::new(),
+            shader: None,
         })
+    }
+
+    /// A renderer on another device with this one's meshes, materials and shader, under the
+    /// same ids (NFR-5.4). `textures` are the textures recreated on that device. A replaced
+    /// shader that does not compile there falls back to [`MESH_SHADER`], with a warning.
+    pub fn rebuild(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        color_format: wgpu::TextureFormat,
+        size: [u32; 2],
+        textures: &[Texture2D],
+    ) -> Result<Self, String> {
+        let mut fresh = Self::new(device, queue, color_format, size)?;
+        if let Some(wgsl) = &self.shader {
+            if fresh.reload_shader(device, color_format, wgsl).is_err() {
+                log::warn!("The replaced mesh shader does not compile; using the built-in one");
+            }
+        }
+        for mesh in &self.meshes {
+            fresh.create_mesh(device, &mesh.data)?;
+        }
+        for material in &self.materials {
+            fresh.create_material(device, textures, material.material)?;
+        }
+        Ok(fresh)
     }
 
     /// Recreates the depth buffer for a new surface size (FR-6.2).
@@ -413,6 +444,7 @@ impl Renderer3D {
         wgsl: &str,
     ) -> Result<(), String> {
         self.pipelines = Pipelines::compile(device, &self.pipeline_layout, color_format, wgsl)?;
+        self.shader = (wgsl != MESH_SHADER).then(|| wgsl.to_owned());
         Ok(())
     }
 
@@ -821,6 +853,7 @@ fn upload_mesh(device: &wgpu::Device, data: &MeshData) -> Result<GpuMesh, String
         }),
         index_count,
         bounds: data.bounding_sphere(),
+        data: data.clone(),
     })
 }
 

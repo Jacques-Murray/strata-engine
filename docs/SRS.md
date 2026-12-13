@@ -1,7 +1,7 @@
 # Software Requirements Specification (SRS)
 
 **Project:** Strata Engine
-**Document Version:** 1.11
+**Document Version:** 1.12
 **Date:** December 13, 2026
 **Author:** Jacques Murray
 **Status:** Baseline Architecture & Phased Specification
@@ -23,6 +23,7 @@
 | 1.9 | 2026-12-12 | v1 hardening: NFR-5.1 and NFR-5.3 are now verified (`BENCHMARKS.md`, a frame benchmark and allocation-counting tests). Locked `criterion` and `allocation-counter` in §1.4.1. NFR-5.3's counting allocator comes from a crate, so engine code stays free of `unsafe`. |
 | 1.10 | 2026-12-13 | v1 hardening: NFR-5.6 is enforced in CI per crate and now covers `strata_assets`, the fifth headless crate. |
 | 1.11 | 2026-12-13 | v1 hardening: §2.2.1 lists every direct dependency of every workspace crate (adding `log`, `glam`, `bytemuck` and `egui-winit` where used, `kira` for the audio backend, and the examples), marks optional ones with `?`, and is checked in CI against `cargo metadata` (NFR-5.9). NFR-5.8: Miri runs on `strata_ecs` in CI. |
+| 1.12 | 2026-12-13 | v1 hardening: FR-1.5 describes device-loss recovery (resources recreated from CPU copies under the same ids, `device_generation` for code with its own GPU resources). NFR-5.4 and NFR-5.5 name the GPU tests that verify them, which CI runs on lavapipe. |
 | 1.8 | 2026-12-12 | Phase 6 (glTF and PBR): locked `gltf` 1.4.1 (FR-6.3) and the `naga` 31.0.1 dev-dependency (shader validation in tests) in §1.4.1; §2.2.1 adds `gltf` to `strata_render` and the `gltf` feature to `strata_app`. FR-6.3 states what the loader reads, computes missing normals flat (as glTF requires) and generates tangents only for normal-mapped primitives. FR-6.4 fixes the light limits, the ambient term, tone mapping and texture colour spaces. FR-6.5 keeps the front faces of mirroring transforms. |
 
 ---
@@ -214,6 +215,8 @@ Establishes the foundational application lifecycle, OS window creation, GPU adap
   | `Lost` | Recreate the surface (`Instance::create_surface`), reconfigure, skip the frame. If the device is lost (device-lost callback), recreate the device and all GPU resources. |
   | `Validation` | Log via `log::error!` and skip the frame. |
 
+  Device loss is detected at the start of each frame (the device-lost callback runs while the device is polled). That frame is skipped while a new adapter and device are requested and every GPU resource is recreated from CPU copies (texture pixels, mesh data, the current sprite and mesh shader sources) under the same ids. A replaced shader that does not compile on the new device falls back to the built-in one. If recreation fails, the old device stays in place and the next frame tries again. `RenderContext::device_generation` and `OverlayTarget::device_generation` count recreations, so code holding its own GPU resources (the editor overlay) rebuilds them.
+
   Zero-sized windows (minimization) shall skip configuration and rendering until a non-zero size is reported.
 
 ### 3.2 Phase 2: 2D Rendering Pipeline (`strata_render`)
@@ -323,8 +326,8 @@ Extends the rendering pipeline from 2D orthographic quads to full 3D perspective
 
 ### 5.2 Reliability & Fault Tolerance
 
-- **NFR-5.4 (Graceful Surface Recovery):** Every surface acquisition result is handled per the FR-1.5 table. Outdated or suboptimal surfaces are reconfigured; lost surfaces are recreated; device loss triggers device and resource recreation. None of these terminate the process.
-- **NFR-5.5 (Shader Compilation Diagnostics):** Invalid WGSL shader code shall report clear line/column error diagnostics via `log::error!` (failures are captured through a `wgpu` error scope around module and pipeline creation; the messages and their locations come from the module's compilation info) instead of panicking. During hot-reload, the last valid pipeline remains in use.
+- **NFR-5.4 (Graceful Surface Recovery):** Every surface acquisition result is handled per the FR-1.5 table. Outdated or suboptimal surfaces are reconfigured; lost surfaces are recreated; device loss triggers device and resource recreation. None of these terminate the process. Verified by tests that render offscreen on a GPU (lavapipe in CI): a device lost on purpose (`Device::destroy`) is recreated and the next frame matches the one before, pixel for pixel, including textures changed while the device was lost and replaced shaders.
+- **NFR-5.5 (Shader Compilation Diagnostics):** Invalid WGSL shader code shall report clear line/column error diagnostics via `log::error!` (failures are captured through a `wgpu` error scope around module and pipeline creation; the messages and their locations come from the module's compilation info) instead of panicking. During hot-reload, the last valid pipeline remains in use. Verified by GPU tests for both the sprite and the mesh shader: a broken shader's error names its line and column and is logged once with `log::error!`, a shader that does not match the pipeline is an error rather than a panic, and the previous pipeline still draws.
 
 ### 5.3 Maintainability & Quality Assurance
 

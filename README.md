@@ -577,6 +577,7 @@ strata_app     → strata_core, strata_render (+ winit, wgpu, pollster)
 - **Memory safety.** `unsafe` is forbidden workspace-wide, `strata_ecs` included. The SRS allows an exception there for type-erased storage, which would require `// SAFETY:` comments, tests and a passing `cargo miri test`; the current ECS does not need it.
 - **Determinism.** Gameplay runs in fixed ticks with a deterministic system order, storage-order iteration (never `HashMap` order) and a seeded RNG. The guarantee covers the same binary on the same machine; cross-platform bit-exactness is not a goal.
 - **No allocations in steady state.** Render loops reuse pre-allocated buffers (`Vec::clear`) and sort in place.
+- **Graceful GPU recovery.** Every surface error is handled without a panic, and a lost GPU device is replaced: the renderer keeps CPU copies of texture pixels and mesh data and recreates every resource under the same id. Code that makes its own GPU resources from `RenderContext::device` should recreate them when `device_generation` changes, as the editor overlay does.
 - **Each phase is runnable.** Every phase ends with an example binary that exercises what it introduced.
 
 ## Development workflow

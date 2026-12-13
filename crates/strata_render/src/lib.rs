@@ -80,23 +80,126 @@ pub struct MeshInstance {
     pub material: MaterialId,
 }
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use wgpu::util::DeviceExt;
 use winit::dpi::PhysicalSize;
 use winit::window::Window;
 
 const DEFAULT_MAX_QUADS: usize = 10_000;
 
-/// Encapsulates the `wgpu` instance, device, queue, swapchain, and 2D sprite rendering pipeline.
-pub struct RenderContext {
-    instance: wgpu::Instance,
-    window: Arc<Window>,
-    surface: wgpu::Surface<'static>,
+/// The pixels a texture was last uploaded with, kept so that it can be uploaded again to a
+/// new device after the old one is lost (NFR-5.4).
+struct TextureSource {
+    width: u32,
+    height: u32,
+    pixels: Vec<u8>,
+    filter: SamplerFilter,
+    color_space: ColorSpace,
+    label: Option<String>,
+}
+
+impl TextureSource {
+    fn new(
+        image: Rgba8Image<'_>,
+        filter: SamplerFilter,
+        color_space: ColorSpace,
+        label: Option<&str>,
+    ) -> Self {
+        Self {
+            width: image.width,
+            height: image.height,
+            pixels: image.pixels.to_vec(),
+            filter,
+            color_space,
+            label: label.map(str::to_owned),
+        }
+    }
+
+    const fn image(&self) -> Rgba8Image<'_> {
+        Rgba8Image {
+            width: self.width,
+            height: self.height,
+            pixels: self.pixels.as_slice(),
+        }
+    }
+}
+
+/// Where frames are drawn.
+enum Target {
+    /// The window's surface.
+    Window {
+        window: Arc<Window>,
+        surface: wgpu::Surface<'static>,
+    },
+    /// An offscreen texture, for tests that render without a window.
+    #[cfg(test)]
+    Offscreen(wgpu::Texture),
+}
+
+/// A texture to draw one frame into.
+enum Frame {
+    Surface(wgpu::SurfaceTexture),
+    #[cfg(test)]
+    Offscreen(wgpu::Texture),
+}
+
+impl Frame {
+    const fn texture(&self) -> &wgpu::Texture {
+        match self {
+            Self::Surface(frame) => &frame.texture,
+            #[cfg(test)]
+            Self::Offscreen(texture) => texture,
+        }
+    }
+
+    fn present(self, queue: &wgpu::Queue) {
+        match self {
+            Self::Surface(frame) => queue.present(frame),
+            #[cfg(test)]
+            Self::Offscreen(_) => {}
+        }
+    }
+}
+
+/// What to do with a surface acquisition result (FR-1.5).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SurfaceAction {
+    /// Render and present.
+    Present,
+    /// Render and present, then reconfigure the surface.
+    PresentThenReconfigure,
+    /// Skip the frame.
+    Skip,
+    /// Reconfigure the surface and skip the frame.
+    ReconfigureAndSkip,
+    /// Recreate and reconfigure the surface, and skip the frame.
+    RecreateAndSkip,
+    /// Log an error and skip the frame.
+    LogErrorAndSkip,
+}
+
+/// The FR-1.5 table: how each `wgpu::CurrentSurfaceTexture` result is handled.
+const fn surface_action(result: &wgpu::CurrentSurfaceTexture) -> SurfaceAction {
+    match result {
+        wgpu::CurrentSurfaceTexture::Success(_) => SurfaceAction::Present,
+        wgpu::CurrentSurfaceTexture::Suboptimal(_) => SurfaceAction::PresentThenReconfigure,
+        wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
+            SurfaceAction::Skip
+        }
+        wgpu::CurrentSurfaceTexture::Outdated => SurfaceAction::ReconfigureAndSkip,
+        wgpu::CurrentSurfaceTexture::Lost => SurfaceAction::RecreateAndSkip,
+        wgpu::CurrentSurfaceTexture::Validation => SurfaceAction::LogErrorAndSkip,
+    }
+}
+
+/// Everything that lives on the GPU device. When the device is lost, a new one is built in
+/// one piece from the sources the [`RenderContext`] keeps (NFR-5.4).
+struct Gpu {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
-    size: PhysicalSize<u32>,
-    camera_gpu: CameraGpu,
+    /// Why the device was lost, set by its device-lost callback.
+    lost: Arc<Mutex<Option<String>>>,
+    camera: CameraGpu,
     texture_bind_group_layout: wgpu::BindGroupLayout,
     textures: Vec<Texture2D>,
     sprite_pipeline_layout: wgpu::PipelineLayout,
@@ -104,8 +207,177 @@ pub struct RenderContext {
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
     index_format: wgpu::IndexFormat,
-    batcher: SpriteBatcher,
     renderer3d: renderer3d::Renderer3D,
+}
+
+/// The CPU-side description of every GPU resource, from which [`Gpu::build`] creates them.
+struct GpuSources<'a> {
+    format: wgpu::TextureFormat,
+    size: [u32; 2],
+    batcher: &'a SpriteBatcher,
+    sprite_shader: &'a str,
+    textures: &'a [TextureSource],
+    /// The 3D renderer whose meshes, materials and shader to recreate, if any.
+    renderer3d: Option<&'a renderer3d::Renderer3D>,
+}
+
+impl Gpu {
+    /// Creates every resource on `device`. A replaced shader that does not compile there
+    /// falls back to the built-in one, with a warning.
+    fn build(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        sources: &GpuSources<'_>,
+    ) -> Result<Self, String> {
+        let lost = watch_for_loss(&device);
+        let [width, height] = sources.size;
+        let camera_layout = CameraGpu::bind_group_layout(&device);
+        let texture_bind_group_layout = Texture2D::bind_group_layout(&device);
+        let camera = CameraGpu::new(&device, &camera_layout, &Camera2D::new(width, height));
+
+        let sprite_pipeline_layout =
+            device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                label: Some("Sprite2D Pipeline Layout"),
+                bind_group_layouts: &[Some(&camera_layout), Some(&texture_bind_group_layout)],
+                immediate_size: 0,
+            });
+        let sprite_pipeline = match RenderContext::compile_sprite_pipeline(
+            &device,
+            &sprite_pipeline_layout,
+            sources.format,
+            sources.sprite_shader,
+        ) {
+            Ok(pipeline) => pipeline,
+            Err(_) if sources.sprite_shader != SPRITE_SHADER => {
+                log::warn!("The replaced sprite shader does not compile; using the built-in one");
+                RenderContext::compile_sprite_pipeline(
+                    &device,
+                    &sprite_pipeline_layout,
+                    sources.format,
+                    SPRITE_SHADER,
+                )?
+            }
+            Err(e) => return Err(e),
+        };
+
+        let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("Sprite2D Dynamic Vertex Buffer"),
+            size: (sources.batcher.max_quads() * 4 * std::mem::size_of::<Vertex2D>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let (index_buffer, index_format) =
+            RenderContext::create_static_index_buffer(&device, sources.batcher);
+
+        let textures = sources
+            .textures
+            .iter()
+            .enumerate()
+            .map(|(index, source)| {
+                let id = TextureId(u32::try_from(index).map_err(|_| "Texture limit exceeded")?);
+                Texture2D::from_rgba8_in(
+                    &device,
+                    &queue,
+                    &texture_bind_group_layout,
+                    id,
+                    source.image(),
+                    source.filter,
+                    source.color_space,
+                    source.label.as_deref(),
+                )
+            })
+            .collect::<Result<Vec<_>, String>>()?;
+
+        let renderer3d = match sources.renderer3d {
+            Some(old) => old.rebuild(&device, &queue, sources.format, sources.size, &textures)?,
+            None => renderer3d::Renderer3D::new(&device, &queue, sources.format, sources.size)?,
+        };
+
+        Ok(Self {
+            device,
+            queue,
+            lost,
+            camera,
+            texture_bind_group_layout,
+            textures,
+            sprite_pipeline_layout,
+            sprite_pipeline,
+            vertex_buffer,
+            index_buffer,
+            index_format,
+            renderer3d,
+        })
+    }
+
+    /// Why the device was lost, if it was. Polls the device without waiting, since `wgpu`
+    /// runs the device-lost callback while polling.
+    fn lost(&self) -> Option<String> {
+        // A poll error is itself a sign of loss, which the callback reports.
+        let _ = self.device.poll(wgpu::PollType::Poll);
+        self.lost.lock().ok().and_then(|reason| reason.clone())
+    }
+}
+
+/// Records the reason in the returned slot when `device` is lost. The callback only records
+/// it, so a device dropped on purpose logs nothing; `render_scene` reports and recovers.
+fn watch_for_loss(device: &wgpu::Device) -> Arc<Mutex<Option<String>>> {
+    let lost = Arc::new(Mutex::new(None));
+    let slot = Arc::clone(&lost);
+    device.set_device_lost_callback(move |reason, message| {
+        if let Ok(mut slot) = slot.lock() {
+            let message = message.trim();
+            *slot = Some(if message.is_empty() {
+                format!("{reason:?}")
+            } else {
+                format!("{reason:?}: {message}")
+            });
+        }
+    });
+    lost
+}
+
+/// Requests an adapter for `surface` (any adapter without one) and a device on it.
+async fn request_device(
+    instance: &wgpu::Instance,
+    surface: Option<&wgpu::Surface<'_>>,
+) -> Result<(wgpu::Adapter, wgpu::Device, wgpu::Queue), String> {
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::HighPerformance,
+            compatible_surface: surface,
+            force_fallback_adapter: false,
+            apply_limit_buckets: false,
+        })
+        .await
+        .map_err(|e| format!("No suitable GPU adapter found: {e}"))?;
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor::default())
+        .await
+        .map_err(|e| format!("Failed to request device: {e}"))?;
+    Ok((adapter, device, queue))
+}
+
+/// Encapsulates the `wgpu` instance, device, queue, swapchain, and 2D sprite rendering pipeline.
+///
+/// If the GPU device is lost (a driver reset, an unplugged GPU), the next frame creates a new
+/// device and uploads every texture, mesh, material and shader again under the same ids
+/// (NFR-5.4). To do so the context keeps a CPU copy of each texture's pixels and each mesh's
+/// data. Code that creates its own GPU resources from [`RenderContext::device`] should
+/// recreate them when [`RenderContext::device_generation`] changes.
+pub struct RenderContext {
+    instance: wgpu::Instance,
+    target: Target,
+    config: wgpu::SurfaceConfiguration,
+    size: PhysicalSize<u32>,
+    gpu: Gpu,
+    batcher: SpriteBatcher,
+    texture_sources: Vec<TextureSource>,
+    /// The source of the current sprite pipeline.
+    sprite_shader: String,
+    /// Incremented whenever the device is recreated.
+    device_generation: u64,
+    /// Whether the last attempt to recreate a lost device failed (to log it only once).
+    recovery_failed: bool,
     last_stats: RenderStats,
     /// `false` until the surface has been configured successfully for the current size.
     surface_configured: bool,
@@ -130,78 +402,87 @@ impl RenderContext {
             .create_surface(Arc::clone(&window))
             .map_err(|e| format!("Failed to create surface: {e}"))?;
 
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::HighPerformance,
-                compatible_surface: Some(&surface),
-                force_fallback_adapter: false,
-                apply_limit_buckets: false,
-            })
-            .await
-            .map_err(|e| format!("No suitable GPU adapter found: {e}"))?;
-
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
-            .await
-            .map_err(|e| format!("Failed to request device: {e}"))?;
-
-        let width = size.width.max(1);
-        let height = size.height.max(1);
+        let (adapter, device, queue) = request_device(&instance, Some(&surface)).await?;
 
         let config = surface
-            .get_default_config(&adapter, width, height)
+            .get_default_config(&adapter, size.width.max(1), size.height.max(1))
             .ok_or_else(|| "Surface is incompatible with selected GPU adapter".to_string())?;
 
-        let surface_configured =
-            size.width > 0 && size.height > 0 && try_configure(&surface, &device, &config);
-
-        let camera_layout = CameraGpu::bind_group_layout(&device);
-        let texture_bind_group_layout = Texture2D::bind_group_layout(&device);
-
-        let initial_camera = Camera2D::new(width, height);
-        let camera_gpu = CameraGpu::new(&device, &camera_layout, &initial_camera);
-
-        let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
-            label: Some("Sprite2D Pipeline Layout"),
-            bind_group_layouts: &[Some(&camera_layout), Some(&texture_bind_group_layout)],
-            immediate_size: 0,
-        });
-
-        let sprite_pipeline =
-            Self::compile_sprite_pipeline(&device, &pipeline_layout, config.format, SPRITE_SHADER)?;
-
-        let batcher = SpriteBatcher::new(DEFAULT_MAX_QUADS);
-        let vertex_buffer = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("Sprite2D Dynamic Vertex Buffer"),
-            size: (DEFAULT_MAX_QUADS * 4 * std::mem::size_of::<Vertex2D>()) as u64,
-            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-
-        let (index_buffer, index_format) = Self::create_static_index_buffer(&device, &batcher);
-        let renderer3d =
-            renderer3d::Renderer3D::new(&device, &queue, config.format, [width, height])?;
-
-        Ok(Self {
+        let mut context = Self::with_device(
             instance,
-            window,
-            surface,
-            device,
-            queue,
+            Target::Window { window, surface },
             config,
             size,
-            camera_gpu,
-            texture_bind_group_layout,
-            textures: Vec::new(),
-            sprite_pipeline_layout: pipeline_layout,
-            sprite_pipeline,
-            vertex_buffer,
-            index_buffer,
-            index_format,
+            device,
+            queue,
+        )?;
+        context.reconfigure_surface();
+        Ok(context)
+    }
+
+    /// A context drawing into an offscreen texture, for tests that render on a GPU. `None`
+    /// when there is no adapter.
+    #[cfg(test)]
+    pub(crate) fn new_offscreen(width: u32, height: u32) -> Option<Self> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let (_, device, queue) = pollster::block_on(request_device(&instance, None)).ok()?;
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            color_space: wgpu::SurfaceColorSpace::Auto,
+            width,
+            height,
+            present_mode: wgpu::PresentMode::Fifo,
+            desired_maximum_frame_latency: 2,
+            alpha_mode: wgpu::CompositeAlphaMode::Auto,
+            view_formats: Vec::new(),
+        };
+        let target = Target::Offscreen(offscreen_texture(&device, &config));
+        Self::with_device(
+            instance,
+            target,
+            config,
+            PhysicalSize::new(width, height),
+            device,
+            queue,
+        )
+        .ok()
+    }
+
+    fn with_device(
+        instance: wgpu::Instance,
+        target: Target,
+        config: wgpu::SurfaceConfiguration,
+        size: PhysicalSize<u32>,
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+    ) -> Result<Self, String> {
+        let batcher = SpriteBatcher::new(DEFAULT_MAX_QUADS);
+        let gpu = Gpu::build(
+            device,
+            queue,
+            &GpuSources {
+                format: config.format,
+                size: [size.width.max(1), size.height.max(1)],
+                batcher: &batcher,
+                sprite_shader: SPRITE_SHADER,
+                textures: &[],
+                renderer3d: None,
+            },
+        )?;
+        Ok(Self {
+            instance,
+            target,
+            config,
+            size,
+            gpu,
             batcher,
-            renderer3d,
+            texture_sources: Vec::new(),
+            sprite_shader: SPRITE_SHADER.to_owned(),
+            device_generation: 0,
+            recovery_failed: false,
             last_stats: RenderStats::default(),
-            surface_configured,
+            surface_configured: false,
             #[cfg(feature = "assets")]
             gpu_assets: gpu_assets::GpuAssets::default(),
         })
@@ -299,6 +580,31 @@ impl RenderContext {
         }
     }
 
+    /// Uploads `image` as a new texture and keeps its pixels for device recovery.
+    fn add_texture(
+        &mut self,
+        image: Rgba8Image<'_>,
+        filter: SamplerFilter,
+        color_space: ColorSpace,
+        label: Option<&str>,
+    ) -> Result<TextureId, String> {
+        let id = self.next_texture_id()?;
+        let tex = Texture2D::from_rgba8_in(
+            &self.gpu.device,
+            &self.gpu.queue,
+            &self.gpu.texture_bind_group_layout,
+            id,
+            image,
+            filter,
+            color_space,
+            label,
+        )?;
+        self.gpu.textures.push(tex);
+        self.texture_sources
+            .push(TextureSource::new(image, filter, color_space, label));
+        Ok(id)
+    }
+
     /// Registers a raw RGBA8 texture and returns its [`TextureId`].
     ///
     /// # Errors
@@ -312,22 +618,12 @@ impl RenderContext {
         filter: SamplerFilter,
         label: Option<&str>,
     ) -> Result<TextureId, String> {
-        let id = self.next_texture_id()?;
-        let tex = Texture2D::from_rgba8(
-            &self.device,
-            &self.queue,
-            &self.texture_bind_group_layout,
-            id,
-            Rgba8Image {
-                width,
-                height,
-                pixels: rgba,
-            },
-            filter,
-            label,
-        )?;
-        self.textures.push(tex);
-        Ok(id)
+        let image = Rgba8Image {
+            width,
+            height,
+            pixels: rgba,
+        };
+        self.add_texture(image, filter, ColorSpace::Srgb, label)
     }
 
     /// Registers a raw RGBA8 texture of linear data, sampled as stored rather than decoded
@@ -343,23 +639,12 @@ impl RenderContext {
         filter: SamplerFilter,
         label: Option<&str>,
     ) -> Result<TextureId, String> {
-        let id = self.next_texture_id()?;
-        let tex = Texture2D::from_rgba8_in(
-            &self.device,
-            &self.queue,
-            &self.texture_bind_group_layout,
-            id,
-            Rgba8Image {
-                width,
-                height,
-                pixels: rgba,
-            },
-            filter,
-            ColorSpace::Linear,
-            label,
-        )?;
-        self.textures.push(tex);
-        Ok(id)
+        let image = Rgba8Image {
+            width,
+            height,
+            pixels: rgba,
+        };
+        self.add_texture(image, filter, ColorSpace::Linear, label)
     }
 
     /// Decodes encoded PNG/JPEG bytes, uploads to GPU, and returns its [`TextureId`].
@@ -373,18 +658,13 @@ impl RenderContext {
         filter: SamplerFilter,
         label: Option<&str>,
     ) -> Result<TextureId, String> {
-        let id = self.next_texture_id()?;
-        let tex = Texture2D::from_encoded_bytes(
-            &self.device,
-            &self.queue,
-            &self.texture_bind_group_layout,
-            id,
-            bytes,
-            filter,
-            label,
-        )?;
-        self.textures.push(tex);
-        Ok(id)
+        let decoded = texture::decode_rgba8(bytes)?;
+        let image = Rgba8Image {
+            width: decoded.width(),
+            height: decoded.height(),
+            pixels: decoded.as_raw(),
+        };
+        self.add_texture(image, filter, ColorSpace::Srgb, label)
     }
 
     /// Replaces the pixels (and size) of an existing texture, keeping its [`TextureId`] and
@@ -402,21 +682,23 @@ impl RenderContext {
         label: Option<&str>,
     ) -> Result<(), String> {
         let index = id.0 as usize;
-        if index >= self.textures.len() {
+        let Some(source) = self.texture_sources.get(index) else {
             return Err(format!("Unknown texture {id:?}"));
-        }
+        };
+        let color_space = source.color_space;
         let tex = Texture2D::from_rgba8_in(
-            &self.device,
-            &self.queue,
-            &self.texture_bind_group_layout,
+            &self.gpu.device,
+            &self.gpu.queue,
+            &self.gpu.texture_bind_group_layout,
             id,
             image,
             filter,
-            self.textures[index].color_space,
+            color_space,
             label,
         )?;
-        self.textures[index] = tex;
-        self.renderer3d.textures_changed();
+        self.gpu.textures[index] = tex;
+        self.texture_sources[index] = TextureSource::new(image, filter, color_space, label);
+        self.gpu.renderer3d.textures_changed();
         Ok(())
     }
 
@@ -428,12 +710,13 @@ impl RenderContext {
     /// Returns the compilation error message if the shader or pipeline is invalid.
     pub fn reload_sprite_shader(&mut self, wgsl: &str) -> Result<(), String> {
         let pipeline = Self::compile_sprite_pipeline(
-            &self.device,
-            &self.sprite_pipeline_layout,
+            &self.gpu.device,
+            &self.gpu.sprite_pipeline_layout,
             self.config.format,
             wgsl,
         )?;
-        self.sprite_pipeline = pipeline;
+        self.gpu.sprite_pipeline = pipeline;
+        wgsl.clone_into(&mut self.sprite_shader);
         Ok(())
     }
 
@@ -444,7 +727,7 @@ impl RenderContext {
     /// # Errors
     /// Returns an error string if the mesh is invalid ([`MeshData::validate`]).
     pub fn create_mesh(&mut self, mesh: &MeshData) -> Result<MeshId, String> {
-        self.renderer3d.create_mesh(&self.device, mesh)
+        self.gpu.renderer3d.create_mesh(&self.gpu.device, mesh)
     }
 
     /// Replaces the geometry of mesh `id`, keeping its id.
@@ -453,13 +736,13 @@ impl RenderContext {
     /// Returns an error string if `id` is unknown or the mesh is invalid; the old geometry
     /// is then kept.
     pub fn update_mesh(&mut self, id: MeshId, mesh: &MeshData) -> Result<(), String> {
-        self.renderer3d.update_mesh(&self.device, id, mesh)
+        self.gpu.renderer3d.update_mesh(&self.gpu.device, id, mesh)
     }
 
     /// The object-space bounding sphere of mesh `id`.
     #[must_use]
     pub fn mesh_bounds(&self, id: MeshId) -> Option<BoundingSphere> {
-        self.renderer3d.mesh_bounds(id)
+        self.gpu.renderer3d.mesh_bounds(id)
     }
 
     /// Creates a material and returns its id.
@@ -467,8 +750,9 @@ impl RenderContext {
     /// # Errors
     /// Returns an error string if a texture it names does not exist.
     pub fn create_material(&mut self, material: Material) -> Result<MaterialId, String> {
-        self.renderer3d
-            .create_material(&self.device, &self.textures, material)
+        self.gpu
+            .renderer3d
+            .create_material(&self.gpu.device, &self.gpu.textures, material)
     }
 
     /// Changes material `id`; meshes using it show the change from the next frame on.
@@ -476,14 +760,15 @@ impl RenderContext {
     /// # Errors
     /// Returns an error string if `id` or a texture it names is unknown.
     pub fn update_material(&mut self, id: MaterialId, material: Material) -> Result<(), String> {
-        self.renderer3d
-            .update_material(&self.device, &self.queue, &self.textures, id, material)
+        let gpu = &mut self.gpu;
+        gpu.renderer3d
+            .update_material(&gpu.device, &gpu.queue, &gpu.textures, id, material)
     }
 
     /// The current settings of material `id`.
     #[must_use]
     pub fn material(&self, id: MaterialId) -> Option<Material> {
-        self.renderer3d.material(id)
+        self.gpu.renderer3d.material(id)
     }
 
     /// Uploads a loaded glTF scene (its images, materials and meshes) and returns it as a
@@ -505,20 +790,30 @@ impl RenderContext {
     /// # Errors
     /// Returns the compilation error message if the shader or pipeline is invalid.
     pub fn reload_mesh_shader(&mut self, wgsl: &str) -> Result<(), String> {
-        self.renderer3d
-            .reload_shader(&self.device, self.config.format, wgsl)
+        self.gpu
+            .renderer3d
+            .reload_shader(&self.gpu.device, self.config.format, wgsl)
     }
 
-    /// The GPU device, for code that renders through a [`FrameOverlay`].
+    /// The GPU device, for code that renders through a [`FrameOverlay`]. It changes when a
+    /// lost device is recreated; see [`RenderContext::device_generation`].
     #[must_use]
     pub const fn device(&self) -> &wgpu::Device {
-        &self.device
+        &self.gpu.device
     }
 
     /// The GPU queue, for code that renders through a [`FrameOverlay`].
     #[must_use]
     pub const fn queue(&self) -> &wgpu::Queue {
-        &self.queue
+        &self.gpu.queue
+    }
+
+    /// Counts how many times the GPU device has been recreated after being lost (NFR-5.4),
+    /// starting at 0. Resources made directly on [`RenderContext::device`] belong to one
+    /// generation and must be recreated when it changes.
+    #[must_use]
+    pub const fn device_generation(&self) -> u64 {
+        self.device_generation
     }
 
     /// The colour format of the window surface.
@@ -528,7 +823,7 @@ impl RenderContext {
     }
 
     fn next_texture_id(&self) -> Result<TextureId, String> {
-        u32::try_from(self.textures.len())
+        u32::try_from(self.texture_sources.len())
             .map(TextureId)
             .map_err(|_| "Texture limit exceeded".to_string())
     }
@@ -559,28 +854,158 @@ impl RenderContext {
             self.config.height = new_size.height;
             self.reconfigure_surface();
             // FR-6.2: the depth buffer always matches the surface.
-            self.renderer3d
-                .resize(&self.device, [new_size.width, new_size.height]);
+            self.gpu
+                .renderer3d
+                .resize(&self.gpu.device, [new_size.width, new_size.height]);
         }
     }
 
     /// (Re)configures the surface for the current size, recording whether it succeeded.
     fn reconfigure_surface(&mut self) {
-        self.surface_configured = self.size.width > 0
-            && self.size.height > 0
-            && try_configure(&self.surface, &self.device, &self.config);
+        if self.size.width == 0 || self.size.height == 0 {
+            self.surface_configured = false;
+            return;
+        }
+        self.surface_configured = match &mut self.target {
+            Target::Window { surface, .. } => {
+                try_configure(surface, &self.gpu.device, &self.config)
+            }
+            #[cfg(test)]
+            Target::Offscreen(texture) => {
+                if texture.width() != self.config.width || texture.height() != self.config.height {
+                    *texture = offscreen_texture(&self.gpu.device, &self.config);
+                }
+                true
+            }
+        };
     }
 
     fn recreate_surface(&mut self) -> Result<(), String> {
-        self.surface = self
-            .instance
-            .create_surface(Arc::clone(&self.window))
-            .map_err(|e| format!("Failed to recreate lost surface: {e}"))?;
-
-        if self.size.width > 0 && self.size.height > 0 {
-            self.reconfigure_surface();
+        match &mut self.target {
+            Target::Window { window, surface } => {
+                *surface = self
+                    .instance
+                    .create_surface(Arc::clone(window))
+                    .map_err(|e| format!("Failed to recreate lost surface: {e}"))?;
+            }
+            #[cfg(test)]
+            Target::Offscreen(_) => {}
         }
+        self.reconfigure_surface();
         Ok(())
+    }
+
+    /// Replaces a lost device with a new one and recreates every GPU resource on it, under
+    /// the same ids (NFR-5.4). On failure the old, lost device stays in place.
+    fn recreate_device(&mut self) -> Result<(), String> {
+        let (adapter, device, queue) = match &mut self.target {
+            Target::Window { window, surface } => {
+                // The surface may have gone with the device; a new one costs little.
+                *surface = self
+                    .instance
+                    .create_surface(Arc::clone(window))
+                    .map_err(|e| format!("Failed to recreate the surface: {e}"))?;
+                pollster::block_on(request_device(&self.instance, Some(surface)))?
+            }
+            #[cfg(test)]
+            Target::Offscreen(_) => pollster::block_on(request_device(&self.instance, None))?,
+        };
+        let mut config = self.config.clone();
+        match &self.target {
+            Target::Window { surface, .. } => {
+                let default = surface
+                    .get_default_config(&adapter, config.width.max(1), config.height.max(1))
+                    .ok_or("The surface is incompatible with the new GPU adapter")?;
+                config.format = default.format;
+                config.alpha_mode = default.alpha_mode;
+                config.present_mode = default.present_mode;
+            }
+            #[cfg(test)]
+            Target::Offscreen(_) => drop(adapter),
+        }
+        let gpu = Gpu::build(
+            device,
+            queue,
+            &GpuSources {
+                format: config.format,
+                size: [self.size.width.max(1), self.size.height.max(1)],
+                batcher: &self.batcher,
+                sprite_shader: &self.sprite_shader,
+                textures: &self.texture_sources,
+                renderer3d: Some(&self.gpu.renderer3d),
+            },
+        )?;
+        self.gpu = gpu;
+        self.config = config;
+        #[cfg(test)]
+        if let Target::Offscreen(texture) = &mut self.target {
+            *texture = offscreen_texture(&self.gpu.device, &self.config);
+        }
+        self.device_generation += 1;
+        self.reconfigure_surface();
+        Ok(())
+    }
+
+    /// If the device was lost, tries to recreate it and returns `true`: the frame is skipped.
+    fn recover_lost_device(&mut self) -> bool {
+        let Some(reason) = self.gpu.lost() else {
+            return false;
+        };
+        if !self.recovery_failed {
+            log::error!("GPU device lost ({reason}); recreating it and its resources");
+        }
+        match self.recreate_device() {
+            Ok(()) => {
+                log::info!(
+                    "GPU device recreated (generation {})",
+                    self.device_generation
+                );
+                self.recovery_failed = false;
+            }
+            Err(e) => {
+                if !self.recovery_failed {
+                    log::error!("Could not recreate the GPU device, retrying every frame: {e}");
+                }
+                self.recovery_failed = true;
+            }
+        }
+        true
+    }
+
+    /// Acquires the next frame's texture and whether to reconfigure the surface after
+    /// presenting it, handling every other result per FR-1.5. `None` skips the frame.
+    fn acquire_frame(&mut self) -> Result<Option<(Frame, bool)>, String> {
+        let result = match &self.target {
+            Target::Window { surface, .. } => surface.get_current_texture(),
+            #[cfg(test)]
+            Target::Offscreen(texture) => {
+                return Ok(Some((Frame::Offscreen(texture.clone()), false)));
+            }
+        };
+        let action = surface_action(&result);
+        match result {
+            wgpu::CurrentSurfaceTexture::Success(frame)
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => Ok(Some((
+                Frame::Surface(frame),
+                action == SurfaceAction::PresentThenReconfigure,
+            ))),
+            _ => {
+                match action {
+                    SurfaceAction::ReconfigureAndSkip => self.reconfigure_surface(),
+                    SurfaceAction::RecreateAndSkip => {
+                        log::warn!("Swapchain surface lost; recreating surface...");
+                        self.recreate_surface()?;
+                    }
+                    SurfaceAction::LogErrorAndSkip => {
+                        log::error!("Surface texture acquisition raised a wgpu validation error");
+                    }
+                    SurfaceAction::Skip
+                    | SurfaceAction::Present
+                    | SurfaceAction::PresentThenReconfigure => {}
+                }
+                Ok(None)
+            }
+        }
     }
 
     /// Clears the screen and renders all sprites queued inside `draw_fn` using `camera`.
@@ -621,6 +1046,9 @@ impl RenderContext {
     /// frustum-culled, instanced), then the sprites queued by `draw_fn` with `camera` on top
     /// (no depth test), then `overlay` in its own pass, and presents it.
     ///
+    /// A frame in which the device turns out to have been lost is skipped while the device
+    /// and every resource are recreated (NFR-5.4).
+    ///
     /// # Errors
     /// Returns an error string if surface recovery fails.
     #[allow(clippy::too_many_lines)] // One frame, start to present, reads best in one place.
@@ -635,6 +1063,10 @@ impl RenderContext {
     where
         F: FnMut(&mut SpriteBatcher),
     {
+        if self.recover_lost_device() {
+            return Ok(());
+        }
+
         #[cfg(feature = "assets")]
         self.sync_assets();
 
@@ -649,43 +1081,27 @@ impl RenderContext {
             }
         }
 
-        let (output, is_suboptimal) = match self.surface.get_current_texture() {
-            wgpu::CurrentSurfaceTexture::Success(texture) => (texture, false),
-            wgpu::CurrentSurfaceTexture::Suboptimal(texture) => (texture, true),
-            wgpu::CurrentSurfaceTexture::Timeout | wgpu::CurrentSurfaceTexture::Occluded => {
-                return Ok(());
-            }
-            wgpu::CurrentSurfaceTexture::Outdated => {
-                self.reconfigure_surface();
-                return Ok(());
-            }
-            wgpu::CurrentSurfaceTexture::Lost => {
-                log::warn!("Swapchain surface lost; recreating surface...");
-                self.recreate_surface()?;
-                return Ok(());
-            }
-            wgpu::CurrentSurfaceTexture::Validation => {
-                log::error!("Surface texture acquisition raised a wgpu validation error");
-                return Ok(());
-            }
+        let Some((output, is_suboptimal)) = self.acquire_frame()? else {
+            return Ok(());
         };
 
-        self.camera_gpu.update(&self.queue, camera);
+        let gpu = &mut self.gpu;
+        gpu.camera.update(&gpu.queue, camera);
 
         self.batcher.begin();
         draw_fn(&mut self.batcher);
         let (vertices, runs) = self.batcher.prepare();
 
         if !vertices.is_empty() {
-            self.queue
-                .write_buffer(&self.vertex_buffer, 0, bytemuck::cast_slice(vertices));
+            gpu.queue
+                .write_buffer(&gpu.vertex_buffer, 0, bytemuck::cast_slice(vertices));
         }
 
         let view = output
-            .texture
+            .texture()
             .create_view(&wgpu::TextureViewDescriptor::default());
 
-        let mut encoder = self
+        let mut encoder = gpu
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("Frame Encoder"),
@@ -694,11 +1110,11 @@ impl RenderContext {
         let mut stats = RenderStats::default();
         if let Some(scene) = &scene {
             let (drawn, culled) =
-                self.renderer3d
-                    .prepare(&self.device, &self.queue, &self.textures, scene);
+                gpu.renderer3d
+                    .prepare(&gpu.device, &gpu.queue, &gpu.textures, scene);
             stats.meshes_drawn = drawn;
             stats.meshes_culled = culled;
-            stats.draw_calls = self.renderer3d.draw(&mut encoder, &view, clear_color);
+            stats.draw_calls = gpu.renderer3d.draw(&mut encoder, &view, clear_color);
         }
         let mut draw_calls = 0;
 
@@ -727,13 +1143,13 @@ impl RenderContext {
             });
 
             if !runs.is_empty() {
-                render_pass.set_pipeline(&self.sprite_pipeline);
-                render_pass.set_bind_group(0, self.camera_gpu.bind_group(), &[]);
-                render_pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
-                render_pass.set_index_buffer(self.index_buffer.slice(..), self.index_format);
+                render_pass.set_pipeline(&gpu.sprite_pipeline);
+                render_pass.set_bind_group(0, gpu.camera.bind_group(), &[]);
+                render_pass.set_vertex_buffer(0, gpu.vertex_buffer.slice(..));
+                render_pass.set_index_buffer(gpu.index_buffer.slice(..), gpu.index_format);
 
                 for run in runs {
-                    if let Some(tex) = self.textures.get(run.texture.0 as usize) {
+                    if let Some(tex) = gpu.textures.get(run.texture.0 as usize) {
                         render_pass.set_bind_group(1, &tex.bind_group, &[]);
                         render_pass.draw_indexed(
                             run.index_start..(run.index_start + run.index_count),
@@ -750,16 +1166,17 @@ impl RenderContext {
         self.last_stats = stats;
         if let Some(overlay) = overlay {
             overlay.draw(OverlayTarget {
-                device: &self.device,
-                queue: &self.queue,
+                device: &gpu.device,
+                queue: &gpu.queue,
                 encoder: &mut encoder,
                 view: &view,
                 size: [self.size.width, self.size.height],
                 format: self.config.format,
+                device_generation: self.device_generation,
             });
         }
-        self.queue.submit(std::iter::once(encoder.finish()));
-        self.queue.present(output);
+        gpu.queue.submit(std::iter::once(encoder.finish()));
+        output.present(&gpu.queue);
 
         if is_suboptimal {
             self.reconfigure_surface();
@@ -767,6 +1184,41 @@ impl RenderContext {
 
         Ok(())
     }
+
+    /// Loses the device on purpose, as a driver reset would, so tests can check recovery.
+    #[cfg(test)]
+    pub(crate) fn lose_device(&self) {
+        self.gpu.device.destroy();
+    }
+
+    /// Copies the offscreen target's pixels (RGBA8, row by row).
+    #[cfg(test)]
+    pub(crate) fn read_offscreen(&self) -> Vec<u8> {
+        let Target::Offscreen(texture) = &self.target else {
+            panic!("not an offscreen context");
+        };
+        texture::read_rgba8(&self.gpu.device, &self.gpu.queue, texture)
+    }
+}
+
+/// A texture to render into when there is no window.
+#[cfg(test)]
+fn offscreen_texture(device: &wgpu::Device, config: &wgpu::SurfaceConfiguration) -> wgpu::Texture {
+    device.create_texture(&wgpu::TextureDescriptor {
+        label: Some("Offscreen Target"),
+        size: wgpu::Extent3d {
+            width: config.width,
+            height: config.height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: 1,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format: config.format,
+        usage: config.usage,
+        view_formats: &[],
+        texture_binding_view_dimension: None,
+    })
 }
 
 /// The errors in `info`, one per line group, each prefixed with `line:column:` when it has a
@@ -874,5 +1326,336 @@ mod tests {
         let registration = registry.get("Sprite").unwrap();
         assert_eq!(registration.get(&world, entity), Some(value));
         assert!(register_types(&mut registry).is_err());
+    }
+}
+
+#[cfg(test)]
+mod surface_tests {
+    use super::{SurfaceAction, surface_action};
+
+    #[test]
+    fn every_unavailable_surface_result_is_handled_per_fr_1_5() {
+        // `Success` and `Suboptimal` carry a real surface texture and are covered by the
+        // match in `acquire_frame`; the rest are skipped without panicking.
+        let cases = [
+            (wgpu::CurrentSurfaceTexture::Timeout, SurfaceAction::Skip),
+            (wgpu::CurrentSurfaceTexture::Occluded, SurfaceAction::Skip),
+            (
+                wgpu::CurrentSurfaceTexture::Outdated,
+                SurfaceAction::ReconfigureAndSkip,
+            ),
+            (
+                wgpu::CurrentSurfaceTexture::Lost,
+                SurfaceAction::RecreateAndSkip,
+            ),
+            (
+                wgpu::CurrentSurfaceTexture::Validation,
+                SurfaceAction::LogErrorAndSkip,
+            ),
+        ];
+        for (result, expected) in cases {
+            assert_eq!(surface_action(&result), expected);
+        }
+    }
+}
+
+/// Render on a real GPU (a software one such as lavapipe will do) into an offscreen target
+/// and read the pixels back. Skipped when there is no adapter.
+#[cfg(test)]
+mod gpu_tests {
+    use super::*;
+    use std::sync::{Mutex, Once};
+    use std::thread::ThreadId;
+    use strata_core::math::{Mat4, Vec2, Vec3};
+
+    const SIZE: u32 = 64;
+    const RED: [u8; 4] = [255, 0, 0, 255];
+    const BLUE: [u8; 4] = [0, 0, 255, 255];
+
+    fn context() -> Option<RenderContext> {
+        let context = RenderContext::new_offscreen(SIZE, SIZE);
+        if context.is_none() {
+            eprintln!("No GPU adapter; skipping");
+        }
+        context
+    }
+
+    /// A red sprite over the top-left quarter and a blue cube in the middle.
+    struct Scene {
+        sprite: TextureId,
+        mesh: MeshId,
+        material: MaterialId,
+    }
+
+    impl Scene {
+        fn new(context: &mut RenderContext) -> Self {
+            let sprite = context
+                .create_texture_rgba8(1, 1, &RED, SamplerFilter::Nearest, Some("red"))
+                .unwrap();
+            let blue = context
+                .create_texture_rgba8(1, 1, &BLUE, SamplerFilter::Nearest, Some("blue"))
+                .unwrap();
+            let mesh = context
+                .create_mesh(&MeshData::cuboid(Vec3::splat(2.0)))
+                .unwrap();
+            let material = context.create_material(Material::textured(blue)).unwrap();
+            Self {
+                sprite,
+                mesh,
+                material,
+            }
+        }
+
+        fn render(&self, context: &mut RenderContext, overlay: Option<&mut dyn FrameOverlay>) {
+            let mut camera3d = Camera3D::default();
+            camera3d.resize(SIZE, SIZE);
+            let draws = [MeshDraw {
+                mesh: self.mesh,
+                material: self.material,
+                transform: Mat4::IDENTITY,
+            }];
+            let lights = Lights::sun();
+            let scene = Scene3D {
+                camera: &camera3d,
+                draws: &draws,
+                lights: &lights,
+            };
+            let sprite = Sprite::new(self.sprite, Vec2::new(-16.0, 16.0), Vec2::splat(32.0));
+            context
+                .render_scene(
+                    wgpu::Color::BLACK,
+                    Some(scene),
+                    &Camera2D::new(SIZE, SIZE),
+                    |batcher| batcher.draw(sprite),
+                    overlay,
+                )
+                .unwrap();
+        }
+
+        /// Renders until a frame is drawn (a frame that recovers a device is skipped).
+        fn pixels(&self, context: &mut RenderContext) -> Vec<u8> {
+            let generation = context.device_generation();
+            self.render(context, None);
+            if context.device_generation() != generation {
+                self.render(context, None);
+            }
+            context.read_offscreen()
+        }
+    }
+
+    fn pixel(pixels: &[u8], x: u32, y: u32) -> [u8; 4] {
+        let at = ((y * SIZE + x) * 4) as usize;
+        pixels[at..at + 4].try_into().unwrap()
+    }
+
+    /// The sprite's colour: the middle of the top-left quarter.
+    fn sprite_pixel(pixels: &[u8]) -> [u8; 4] {
+        pixel(pixels, 8, 8)
+    }
+
+    /// The cube's colour, outside the sprite.
+    fn cube_pixel(pixels: &[u8]) -> [u8; 4] {
+        pixel(pixels, 40, 40)
+    }
+
+    #[test]
+    fn the_scene_draws_sprites_over_meshes() {
+        let Some(mut context) = context() else {
+            return;
+        };
+        let scene = Scene::new(&mut context);
+        let pixels = scene.pixels(&mut context);
+        assert_eq!(sprite_pixel(&pixels), RED);
+        let [r, g, b, _] = cube_pixel(&pixels);
+        assert!(b > 32 && b > r && b > g, "cube is {:?}", [r, g, b]);
+        assert_eq!(pixel(&pixels, 62, 62), [0, 0, 0, 255], "background");
+    }
+
+    #[derive(Default)]
+    struct GenerationProbe {
+        seen: Vec<u64>,
+    }
+
+    impl FrameOverlay for GenerationProbe {
+        fn draw(&mut self, target: OverlayTarget<'_>) {
+            self.seen.push(target.device_generation);
+        }
+    }
+
+    #[test]
+    fn a_lost_device_is_recreated_with_every_resource() {
+        let Some(mut context) = context() else {
+            return;
+        };
+        let scene = Scene::new(&mut context);
+        let mut probe = GenerationProbe::default();
+        scene.render(&mut context, Some(&mut probe));
+        let before = context.read_offscreen();
+
+        context.lose_device();
+        // The next frame notices the loss and recreates the device instead of drawing.
+        scene.render(&mut context, Some(&mut probe));
+        assert_eq!(context.device_generation(), 1);
+        assert!(context.gpu.lost().is_none());
+
+        scene.render(&mut context, Some(&mut probe));
+        assert_eq!(context.read_offscreen(), before);
+        assert_eq!(probe.seen, [0, 1], "the overlay sees the new generation");
+        assert_eq!(
+            context.material(scene.material).unwrap().base_color_texture,
+            Some(TextureId(1))
+        );
+        assert!(context.mesh_bounds(scene.mesh).is_some());
+    }
+
+    #[test]
+    fn changes_made_while_the_device_is_lost_survive_recovery() {
+        let Some(mut context) = context() else {
+            return;
+        };
+        let scene = Scene::new(&mut context);
+        context.lose_device();
+
+        // Calls on a lost device are silently ignored by wgpu; the sources still change.
+        context
+            .update_texture_rgba8(
+                scene.sprite,
+                Rgba8Image {
+                    width: 1,
+                    height: 1,
+                    pixels: &[0, 255, 0, 255],
+                },
+                SamplerFilter::Nearest,
+                None,
+            )
+            .unwrap();
+        let late = context
+            .create_texture_rgba8(1, 1, &[255, 255, 255, 255], SamplerFilter::Nearest, None)
+            .unwrap();
+        assert_eq!(late, TextureId(2));
+
+        let pixels = scene.pixels(&mut context);
+        assert_eq!(context.device_generation(), 1);
+        assert_eq!(sprite_pixel(&pixels), [0, 255, 0, 255]);
+    }
+
+    #[test]
+    fn replaced_shaders_survive_device_loss() {
+        let Some(mut context) = context() else {
+            return;
+        };
+        let scene = Scene::new(&mut context);
+        let yellow_sprites = SPRITE_SHADER.replace(
+            "return tex_color * in.color;",
+            "return vec4<f32>(1.0, 1.0, 0.0, 1.0);",
+        );
+        assert_ne!(yellow_sprites, SPRITE_SHADER);
+        let white_meshes = MESH_SHADER.replace(
+            "return vec4<f32>(tone_map(color), albedo.a);",
+            "return vec4<f32>(1.0, 1.0, 1.0, 1.0);",
+        );
+        assert_ne!(white_meshes, MESH_SHADER);
+        context.reload_sprite_shader(&yellow_sprites).unwrap();
+        context.reload_mesh_shader(&white_meshes).unwrap();
+        let before = scene.pixels(&mut context);
+        assert_eq!(sprite_pixel(&before), [255, 255, 0, 255]);
+        assert_eq!(cube_pixel(&before), [255, 255, 255, 255]);
+
+        context.lose_device();
+        assert_eq!(scene.pixels(&mut context), before);
+    }
+
+    /// Log records, with the thread that wrote them, for checking NFR-5.5's `log::error!`.
+    static RECORDS: Mutex<Vec<(ThreadId, log::Level, String)>> = Mutex::new(Vec::new());
+
+    struct Capture;
+
+    impl log::Log for Capture {
+        fn enabled(&self, _: &log::Metadata<'_>) -> bool {
+            true
+        }
+
+        fn log(&self, record: &log::Record<'_>) {
+            RECORDS.lock().unwrap().push((
+                std::thread::current().id(),
+                record.level(),
+                record.args().to_string(),
+            ));
+        }
+
+        fn flush(&self) {}
+    }
+
+    /// Captures log records from now on and returns a function giving the errors this
+    /// thread logged since.
+    fn capture_errors() -> impl Fn() -> Vec<String> {
+        static INSTALL: Once = Once::new();
+        INSTALL.call_once(|| {
+            log::set_logger(&Capture).unwrap();
+            log::set_max_level(log::LevelFilter::Trace);
+        });
+        let thread = std::thread::current().id();
+        let start = RECORDS.lock().unwrap().len();
+        move || {
+            RECORDS.lock().unwrap()[start..]
+                .iter()
+                .filter(|(id, level, _)| *id == thread && *level == log::Level::Error)
+                .map(|(_, _, message)| message.clone())
+                .collect()
+        }
+    }
+
+    /// The 1-based line of `source` that contains `text`.
+    fn line_of(source: &str, text: &str) -> usize {
+        source.lines().position(|line| line.contains(text)).unwrap() + 1
+    }
+
+    #[test]
+    fn invalid_shaders_report_line_and_column_and_keep_the_previous_pipeline() {
+        let Some(mut context) = context() else {
+            return;
+        };
+        let scene = Scene::new(&mut context);
+        let errors = capture_errors();
+
+        let broken = SPRITE_SHADER.replace("tex_color * in.color", "tex_color * in.colour");
+        let message = context.reload_sprite_shader(&broken).unwrap_err();
+        let line = line_of(&broken, "in.colour");
+        assert!(message.contains(&format!("{line}:")), "{message}");
+        assert!(message.contains("colour"), "{message}");
+
+        let broken = MESH_SHADER.replace("albedo.a);", "albedo.alpha);");
+        let message = context.reload_mesh_shader(&broken).unwrap_err();
+        let line = line_of(&broken, "albedo.alpha");
+        assert!(message.contains(&format!("{line}:")), "{message}");
+
+        let logged = errors();
+        assert_eq!(logged.len(), 2, "{logged:?}");
+        assert!(
+            logged
+                .iter()
+                .all(|m| m.starts_with("WGSL shader/pipeline error:"))
+        );
+        assert!(logged[0].contains("colour") && logged[1].contains("alpha"));
+
+        // The built-in pipelines are still in use.
+        let pixels = scene.pixels(&mut context);
+        assert_eq!(sprite_pixel(&pixels), RED);
+        let [r, _, b, _] = cube_pixel(&pixels);
+        assert!(b > r, "the cube is still lit and blue");
+    }
+
+    #[test]
+    fn shaders_that_do_not_match_the_pipeline_are_errors_not_panics() {
+        let Some(mut context) = context() else {
+            return;
+        };
+        let errors = capture_errors();
+        // Valid WGSL whose entry point the pipeline does not find.
+        let renamed = SPRITE_SHADER.replace("fn fs_main", "fn fragment_main");
+        assert!(context.reload_sprite_shader(&renamed).is_err());
+        let renamed = MESH_SHADER.replace("fn vs_main", "fn vertex_main");
+        assert!(context.reload_mesh_shader(&renamed).is_err());
+        assert_eq!(errors().len(), 2);
     }
 }

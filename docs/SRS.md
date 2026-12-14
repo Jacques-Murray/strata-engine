@@ -1,8 +1,8 @@
 # Software Requirements Specification (SRS)
 
 **Project:** Strata Engine
-**Document Version:** 1.7
-**Date:** December 12, 2026
+**Document Version:** 1.12
+**Date:** December 13, 2026
 **Author:** Jacques Murray
 **Status:** Baseline Architecture & Phased Specification
 
@@ -20,6 +20,11 @@
 | 1.5 | 2026-12-11 | Phase 5 (assets and scenes): FR-5.4 reworded: the registry stores value-conversion and component-access functions over a dynamic `Value`, and `serde` is used only at the file layer in `strata_assets`; `#[derive(Reflect)]` replaces the separate `Inspect` trait. §2.2.1 adds `strata_ecs_macros` and the external dependencies of `strata_assets`. Locked `serde`, `ron`, `notify`, `syn`, `quote` and `proc-macro2` in §1.4.1. Recorded the `egui` decision: 0.38 targets `wgpu` 30 and Rust 1.95, so the editor uses its own `egui` renderer on `wgpu` 31 and is the only part of the engine that needs Rust 1.95. |
 | 1.6 | 2026-12-12 | Phase 5 (editor and GPU hot reload): locked `egui` and `egui-winit` at 0.38.0 in §1.4.1. FR-5.5 names the editor's own renderer in place of `egui-wgpu`. FR-5.2 adds a polling watcher for file systems that do not report changes. NFR-5.5 takes the line and column from the shader's compilation info. §4.1: releases of keys and buttons the game holds still reach it while the overlay has focus. |
 | 1.7 | 2026-12-12 | Phase 6 (3D core): locked `bevy_mikktspace` 1.0.0 in §1.4.1 for FR-6.3 tangents (`mikktspace` 0.3 needs `glam` 0.15 or `nalgebra` 0.26); §2.2.1 adds it to `strata_render`. FR-6.1 notes the controllers take plain input deltas; FR-6.3 fixes the tangent handedness to glTF's; FR-6.5 adds instanced drawing of draws sorted by material and mesh. |
+| 1.9 | 2026-12-12 | v1 hardening: NFR-5.1 and NFR-5.3 are now verified (`BENCHMARKS.md`, a frame benchmark and allocation-counting tests). Locked `criterion` and `allocation-counter` in §1.4.1. NFR-5.3's counting allocator comes from a crate, so engine code stays free of `unsafe`. |
+| 1.10 | 2026-12-13 | v1 hardening: NFR-5.6 is enforced in CI per crate and now covers `strata_assets`, the fifth headless crate. |
+| 1.11 | 2026-12-13 | v1 hardening: §2.2.1 lists every direct dependency of every workspace crate (adding `log`, `glam`, `bytemuck` and `egui-winit` where used, `kira` for the audio backend, and the examples), marks optional ones with `?`, and is checked in CI against `cargo metadata` (NFR-5.9). NFR-5.8: Miri runs on `strata_ecs` in CI. |
+| 1.12 | 2026-12-13 | v1 hardening: FR-1.5 describes device-loss recovery (resources recreated from CPU copies under the same ids, `device_generation` for code with its own GPU resources). NFR-5.4 and NFR-5.5 name the GPU tests that verify them, which CI runs on lavapipe. |
+| 1.8 | 2026-12-12 | Phase 6 (glTF and PBR): locked `gltf` 1.4.1 (FR-6.3) and the `naga` 31.0.1 dev-dependency (shader validation in tests) in §1.4.1; §2.2.1 adds `gltf` to `strata_render` and the `gltf` feature to `strata_app`. FR-6.3 states what the loader reads, computes missing normals flat (as glTF requires) and generates tangents only for normal-mapped primitives. FR-6.4 fixes the light limits, the ambient term, tone mapping and texture colour spaces. FR-6.5 keeps the front faces of mirroring transforms. |
 
 ---
 
@@ -96,7 +101,10 @@ Versions below were checked on 2026-12-11 against the [Context7](https://context
 | `tempfile` | Phase 5 | 3.27.0 | not versioned | Dev-dependency of `strata_assets`. |
 | `egui` / `egui-winit` | Phase 5 | 0.38.0 / 0.38.0 | 0.37.0 | 0.38 needs Rust 1.95, and `egui-wgpu` 0.36–0.38 targets `wgpu` 30. The editor therefore uses `egui` + `egui-winit` 0.38 with its own renderer on `wgpu` 31, and only `strata_editor` (and `strata_app`'s `editor` feature) require Rust 1.95; the rest of the engine keeps MSRV 1.87. `egui` features: `default_fonts`, `bytemuck`; `egui-winit` features: `clipboard`, `wayland`, `x11`. |
 | `bevy_mikktspace` | Phase 6 | 1.0.0 | — (checked on crates.io) | `MikkTSpace` tangent generation (FR-6.3). Pure Rust, `#![forbid(unsafe_code)]`, no dependencies; MSRV 1.85; Zlib AND (MIT OR Apache-2.0). Chosen over `mikktspace` 0.3, which needs `glam` 0.15 or `nalgebra` 0.26. |
-| `criterion` | NFR-5.1 | — | not versioned | Dev-dependency for benchmarks. |
+| `gltf` | Phase 6 | 1.4.1 | — (checked on crates.io) | glTF 2.0 parsing (FR-6.3), optional behind `strata_render`'s `gltf` feature. Features: `import` (buffers and images; decodes with the same `image` 0.25, PNG and JPEG), `utils` (accessor readers), `names`. Brings `gltf-json`, `serde_json`, `base64` 0.13 and `urlencoding`; MSRV 1.61; MIT OR Apache-2.0. |
+| `naga` | Phase 6 | 31.0.1 | — (checked on crates.io) | Dev-dependency of `strata_render` (`wgsl-in`): validates the WGSL shaders in tests without a GPU. Same version as `wgpu`'s own, so no second copy is built. |
+| `criterion` | NFR-5.1 | 0.8.2 | not versioned | Dev-dependency of `strata_app` for the frame benchmark. Default features off (no plots or `rayon`), `cargo_bench_support` on; MSRV 1.86. |
+| `allocation-counter` | NFR-5.3 | 0.8.1 | — (checked on crates.io) | Dev-dependency of `strata_app` and `strata_render`. It provides the global allocator in test binaries and counts allocations per thread, so the NFR-5.3 tests need no `unsafe` in engine code. No dependencies; MIT OR Apache-2.0. |
 
 Versions are pinned in the workspace `Cargo.toml` (`[workspace.dependencies]`) and locked in `Cargo.lock`. Update this table whenever a dependency is added or bumped. The workspace `rust-version` shall be raised whenever a dependency upgrade raises the effective MSRV.
 
@@ -136,23 +144,23 @@ strata-engine/
 
 #### 2.2.1 Dependency Graph (normative)
 
-Arrows mean "may depend on". Any edge not listed is prohibited and enforced in CI (e.g. `cargo deny` bans or a `cargo metadata` check).
+Arrows mean "may depend on". The list names every direct dependency (normal and build) of every workspace crate, engine crates first; dev-dependencies are not edges, since they never reach a game. A `?` marks a dependency that may only be optional, behind a Cargo feature. `phase*` covers the example binaries. Any edge not listed is prohibited, and CI enforces this: `scripts/check_dependency_graph.py` reads this block and compares it with `cargo metadata` (NFR-5.9).
 
 ```text
-strata_core      → (glam, log)                               # no winit, no wgpu
-strata_ecs       → strata_core, strata_ecs_macros            # no winit, no wgpu
-strata_ecs_macros → (syn, quote, proc-macro2)                # proc-macro crate
-strata_input     → strata_core                               # own KeyCode/MouseButton/GamepadButton enums; no winit
-strata_physics   → strata_core, strata_ecs
-strata_audio     → strata_core, strata_ecs (+ audio backend)
-strata_assets    → strata_core, strata_ecs (+ serde, ron, image, notify)   # no winit, no wgpu
-strata_render    → strata_core, strata_ecs, strata_assets (+ wgpu, winit, image, bytemuck, pollster, bevy_mikktspace)
-strata_editor    → strata_render, strata_ecs, strata_input (+ egui)
-strata_app       → strata_core, strata_render, strata_input (+ winit, wgpu, gilrs, pollster)
-                   optional features: "ecs", "physics", "audio", "assets", "editor"
+strata_core       → glam                                                     # no winit, no wgpu
+strata_ecs        → strata_core, strata_ecs_macros                           # no winit, no wgpu
+strata_ecs_macros → proc-macro2, quote, syn                                  # proc-macro crate
+strata_input      → strata_core                                              # own KeyCode/MouseButton/GamepadButton enums; no winit
+strata_physics    → strata_core, strata_ecs
+strata_audio      → strata_core, strata_ecs, kira, log
+strata_assets     → strata_core, strata_ecs, image, log, notify?, ron, serde   # no winit, no wgpu
+strata_render     → strata_core, strata_ecs?, strata_assets?, wgpu, winit, bevy_mikktspace, bytemuck, glam, gltf?, image, log, pollster
+strata_editor     → strata_render, strata_ecs, strata_input, bytemuck, egui, egui-winit, log
+strata_app        → strata_core, strata_render, strata_input?, strata_ecs?, strata_physics?, strata_audio?, strata_assets?, strata_editor?, gilrs?, log, pollster, wgpu, winit
+phase*            → strata_app, strata_core, strata_ecs, strata_input, env_logger, image, log
 ```
 
-`strata_render` depends on `winit` only to obtain a surface target (`Arc<Window>`) and its physical size; it does not process OS events. `strata_app` translates `winit` and `gilrs` events into `strata_input` types. Each `phaseN_*` example enables only the `strata_app` features its phase needs, so `phase1_window` does not compile `egui`, physics, or audio.
+`strata_app`'s optional dependencies sit behind its features: `ecs` (`strata_ecs`, `strata_input`, `gilrs`), `physics`, `audio`, `assets`, `gltf` and `editor`. `strata_render` depends on `winit` only to obtain a surface target (`Arc<Window>`) and its physical size; it does not process OS events. `strata_app` translates `winit` and `gilrs` events into `strata_input` types. Each `phaseN_*` example enables only the `strata_app` features its phase needs, so `phase1_window` does not compile `egui`, physics, or audio.
 
 ### 2.3 User Classes and Characteristics
 
@@ -206,6 +214,8 @@ Establishes the foundational application lifecycle, OS window creation, GPU adap
   | `Outdated` | Reconfigure the surface and skip the frame. |
   | `Lost` | Recreate the surface (`Instance::create_surface`), reconfigure, skip the frame. If the device is lost (device-lost callback), recreate the device and all GPU resources. |
   | `Validation` | Log via `log::error!` and skip the frame. |
+
+  Device loss is detected at the start of each frame (the device-lost callback runs while the device is polled). That frame is skipped while a new adapter and device are requested and every GPU resource is recreated from CPU copies (texture pixels, mesh data, the current sprite and mesh shader sources) under the same ids. A replaced shader that does not compile on the new device falls back to the built-in one. If recreation fails, the old device stays in place and the next frame tries again. `RenderContext::device_generation` and `OverlayTarget::device_generation` count recreations, so code holding its own GPU resources (the editor overlay) rebuilds them.
 
   Zero-sized windows (minimization) shall skip configuration and rendering until a non-zero size is reported.
 
@@ -281,9 +291,9 @@ Extends the rendering pipeline from 2D orthographic quads to full 3D perspective
 
 - **FR-6.1 (Perspective Camera):** `Camera3D` shall generate a right-handed perspective projection matrix with `0..1` depth (with `glam` 0.34: `glam::camera::rh::proj::directx::perspective`) with configurable vertical FOV, near/far clip planes, and first-person/orbit camera controllers. The controllers take plain input deltas (mouse movement, scroll lines, a movement direction), so `strata_render` stays independent of `strata_input`.
 - **FR-6.2 (Depth Buffer):** Allocate a screen-sized `TextureFormat::Depth32Float` attachment recreated on window resize, configured with `CompareFunction::Less` and depth write enabled. Stencil is not required in v1; if later needed, switch to `Depth24PlusStencil8`.
-- **FR-6.3 (3D Mesh & glTF Loader):** Parse `.gltf` and `.glb` assets into GPU vertex/index buffers (`position`, `normal`, `tangent`, `uv`) and hierarchical scene nodes. Missing tangents are generated (MikkTSpace) with glTF's handedness: `w · cross(normal, tangent)` points up the image (along −v).
-- **FR-6.4 (Lighting & Materials):** Implement a metallic-roughness PBR WGSL shader (Blinn-Phong acceptable as an interim milestone) supporting directional lights, point lights, albedo maps, normal maps, and metallic/roughness parameters.
-- **FR-6.5 (Back-Face Culling & Frustum Culling):** Enable hardware back-face culling (`CullMode::Back`, `FrontFace::Ccw`) and CPU bounding-sphere frustum culling prior to draw call submission. Visible draws are sorted by material and mesh, and each run of equal pairs is one instanced draw call.
+- **FR-6.3 (3D Mesh & glTF Loader):** Parse `.gltf` (external or data-URI buffers and images) and `.glb` assets into GPU vertex/index buffers (`position`, `normal`, `tangent`, `uv`) and hierarchical scene nodes. Triangle strips and fans are converted to lists; points and lines are skipped. Missing normals are computed flat, as glTF requires. Missing tangents are generated (MikkTSpace) for primitives whose material has a normal map, with glTF's handedness: `w · cross(normal, tangent)` points up the image (along −v). Metallic-roughness materials are read with every factor and texture (FR-6.4). The loaded scene is uploaded with each image converted once per colour space it is used in, and meshes and materials shared between nodes, and is drawn at any transform. Skins, morph targets, animations, uv sets other than the first, alpha blending and double-sided materials are out of scope for v1 and reported with a warning.
+- **FR-6.4 (Lighting & Materials):** Implement a metallic-roughness PBR WGSL shader (Blinn-Phong acceptable as an interim milestone) supporting directional lights, point lights, albedo maps, normal maps, and metallic/roughness parameters. As implemented: Cook-Torrance with a GGX distribution, height-correlated Smith visibility and Schlick Fresnel over Lambertian diffuse; base colour, metallic-roughness (glTF channel layout), normal, occlusion and emissive textures and factors; up to 4 directional and 32 point lights per frame (the point lights nearest the camera when there are more), point lights fading with the inverse square of distance, windowed to their range as in `KHR_lights_punctual`; a sky/ground hemisphere ambient term with an analytic environment BRDF; Khronos PBR Neutral tone mapping. Colour textures (base colour, emissive) are sampled as sRGB, data textures (normal, metallic-roughness, occlusion) as linear. Light intensities are relative: intensity 1 lights a white matte surface facing the light to full white.
+- **FR-6.5 (Back-Face Culling & Frustum Culling):** Enable hardware back-face culling (`CullMode::Back`, `FrontFace::Ccw`) and CPU bounding-sphere frustum culling prior to draw call submission. Visible draws are sorted by material and mesh, and each run of equal pairs is one instanced draw call. Draws whose transform mirrors the mesh (negative determinant) use a pipeline with clockwise front faces, so they are culled correctly too.
 
 ---
 
@@ -312,18 +322,18 @@ Extends the rendering pipeline from 2D orthographic quads to full 3D perspective
 
 - **NFR-5.1 (Frame Budget):** Engine CPU overhead (ECS scheduling + batch building + submission) shall consume less than `2.0ms` per frame for 10,000 active 2D sprites on the reference machine (to be recorded in the repository's `BENCHMARKS.md`), sustaining $\ge 60\text{ FPS}$ (`16.67ms` frame budget). Measured with release builds via a `criterion` benchmark plus in-engine diagnostics.
 - **NFR-5.2 (Draw Call Batching):** 10,000 sprites sharing a single texture atlas on a single layer shall be rendered in $\le 2$ GPU draw calls.
-- **NFR-5.3 (Steady-State Allocations):** With the editor overlay disabled, steady-state simulation and sprite render loops shall perform zero heap allocations per frame, reusing pre-allocated buffers (`Vec::clear`) and allocation-free in-place sorting. Verified by a counting global allocator in a test binary. The `egui` overlay is exempt.
+- **NFR-5.3 (Steady-State Allocations):** With the editor overlay disabled, steady-state simulation and sprite render loops shall perform zero heap allocations per frame, reusing pre-allocated buffers (`Vec::clear`) and allocation-free in-place sorting. Verified by a counting global allocator in a test binary (provided by the `allocation-counter` crate, so the tests need no `unsafe`). The `egui` overlay is exempt.
 
 ### 5.2 Reliability & Fault Tolerance
 
-- **NFR-5.4 (Graceful Surface Recovery):** Every surface acquisition result is handled per the FR-1.5 table. Outdated or suboptimal surfaces are reconfigured; lost surfaces are recreated; device loss triggers device and resource recreation. None of these terminate the process.
-- **NFR-5.5 (Shader Compilation Diagnostics):** Invalid WGSL shader code shall report clear line/column error diagnostics via `log::error!` (failures are captured through a `wgpu` error scope around module and pipeline creation; the messages and their locations come from the module's compilation info) instead of panicking. During hot-reload, the last valid pipeline remains in use.
+- **NFR-5.4 (Graceful Surface Recovery):** Every surface acquisition result is handled per the FR-1.5 table. Outdated or suboptimal surfaces are reconfigured; lost surfaces are recreated; device loss triggers device and resource recreation. None of these terminate the process. Verified by tests that render offscreen on a GPU (lavapipe in CI): a device lost on purpose (`Device::destroy`) is recreated and the next frame matches the one before, pixel for pixel, including textures changed while the device was lost and replaced shaders.
+- **NFR-5.5 (Shader Compilation Diagnostics):** Invalid WGSL shader code shall report clear line/column error diagnostics via `log::error!` (failures are captured through a `wgpu` error scope around module and pipeline creation; the messages and their locations come from the module's compilation info) instead of panicking. During hot-reload, the last valid pipeline remains in use. Verified by GPU tests for both the sprite and the mesh shader: a broken shader's error names its line and column and is logged once with `log::error!`, a shader that does not match the pipeline is an error rather than a panic, and the previous pipeline still draws.
 
 ### 5.3 Maintainability & Quality Assurance
 
-- **NFR-5.6 (Test Coverage):** The headless crates (`strata_core`, `strata_ecs`, `strata_physics`, `strata_input`) must maintain $\ge 80\%$ line coverage, measured with `cargo llvm-cov` and executable via `cargo test`.
+- **NFR-5.6 (Test Coverage):** Each headless crate (`strata_core`, `strata_ecs`, `strata_physics`, `strata_input`, `strata_assets`) must maintain $\ge 80\%$ line coverage on its own tests, measured with `cargo llvm-cov` and executable via `cargo test`. CI fails if any crate falls below it.
 - **NFR-5.7 (Lint & Format Compliance):** All code must pass `cargo fmt --check` and `cargo clippy --workspace --all-targets -- -D warnings`.
-- **NFR-5.8 (Unsafe Audit):** `cargo miri test -p strata_ecs` passes in CI; no crate other than those listed in §2.5 contains `unsafe`.
+- **NFR-5.8 (Unsafe Audit):** `cargo miri test -p strata_ecs` passes in CI (on nightly, which Miri needs); no crate other than those listed in §2.5 contains `unsafe`.
 - **NFR-5.9 (Dependency Graph):** CI fails if a crate gains a dependency edge not permitted by §2.2.1.
 
 ---

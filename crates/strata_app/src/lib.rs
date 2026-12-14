@@ -21,7 +21,7 @@ mod runtime;
 use runtime::Runtime;
 use strata_core::{GameLogic, TimestepError};
 use strata_render::{
-    Camera2D, Camera3D, Material, MaterialId, MeshData, MeshDraw, MeshId, RenderContext,
+    Camera2D, Camera3D, Lights, Material, MaterialId, MeshData, MeshDraw, MeshId, RenderContext,
     RenderStats, SamplerFilter, Sprite, TextureId,
 };
 use winit::{
@@ -58,6 +58,7 @@ pub struct Renderer2D<'a> {
     queued_sprites: &'a mut Vec<Sprite>,
     camera3d: &'a mut Option<Camera3D>,
     queued_meshes: &'a mut Vec<MeshDraw>,
+    lights: &'a mut Lights,
 }
 
 impl Renderer2D<'_> {
@@ -75,6 +76,23 @@ impl Renderer2D<'_> {
     ) -> Result<TextureId, String> {
         self.context
             .create_texture_rgba8(width, height, rgba, filter, label)
+    }
+
+    /// Uploads raw RGBA8 pixels of linear data (normal, metallic-roughness and occlusion
+    /// maps) and returns the texture's id. See [`RenderContext::create_linear_texture_rgba8`].
+    ///
+    /// # Errors
+    /// Returns an error string if the dimensions or pixel buffer length are invalid.
+    pub fn create_linear_texture_rgba8(
+        &mut self,
+        width: u32,
+        height: u32,
+        rgba: &[u8],
+        filter: SamplerFilter,
+        label: Option<&str>,
+    ) -> Result<TextureId, String> {
+        self.context
+            .create_linear_texture_rgba8(width, height, rgba, filter, label)
     }
 
     /// Decodes PNG/JPEG bytes, uploads them, and returns the texture's id.
@@ -167,6 +185,19 @@ impl Renderer2D<'_> {
         self.context.create_material(material)
     }
 
+    /// Uploads a loaded glTF scene and returns it as a [`Model`](strata_render::Model). See
+    /// [`RenderContext::create_model`].
+    ///
+    /// # Errors
+    /// Returns an error string if a mesh, texture or material cannot be created.
+    #[cfg(feature = "gltf")]
+    pub fn create_model(
+        &mut self,
+        model: &strata_render::GltfModel,
+    ) -> Result<strata_render::Model, String> {
+        self.context.create_model(model)
+    }
+
     /// Changes a material.
     ///
     /// # Errors
@@ -190,6 +221,13 @@ impl Renderer2D<'_> {
     /// Queues a mesh for this frame. Meshes are only drawn while a 3D camera is set.
     pub fn draw_mesh(&mut self, draw: MeshDraw) {
         self.queued_meshes.push(draw);
+    }
+
+    /// The 3D lights: [`Lights::sun`] until changed. Unlike queued meshes they stay from
+    /// frame to frame. (An `EcsApp` with [`add_3d`](crate::ecs::EcsApp::add_3d) replaces
+    /// them every frame from its light components and `AmbientLight` resource.)
+    pub const fn lights_mut(&mut self) -> &mut Lights {
+        self.lights
     }
 }
 

@@ -3,9 +3,10 @@
 //! managed textures (the font atlas and any images) on the GPU.
 
 use egui::epaint::textures::{TextureFilter, TextureWrapMode};
-use egui::epaint::{ClippedPrimitive, ImageData, Primitive};
-use egui::{TextureId, TextureOptions, TexturesDelta};
+use egui::epaint::{ClippedPrimitive, ImageData, ImageDelta, Primitive};
+use egui::{ColorImage, TextureId, TextureOptions, TexturesDelta};
 use std::collections::HashMap;
+use std::sync::Arc;
 use strata_render::OverlayTarget;
 use strata_render::wgpu;
 use wgpu::util::DeviceExt;
@@ -94,6 +95,11 @@ pub struct EguiRenderer {
     vertex_bytes: Vec<u8>,
     index_data: Vec<u32>,
     commands: Vec<DrawCommand>,
+    /// The device generation the GPU objects were made on, once drawn (NFR-5.4).
+    generation: Option<u64>,
+    /// A copy of every managed texture as egui last set it, to upload again to a new device:
+    /// egui sends each texture once, then only changes.
+    images: HashMap<TextureId, (Arc<ColorImage>, TextureOptions)>,
 }
 
 impl EguiRenderer {
@@ -234,6 +240,31 @@ impl EguiRenderer {
             vertex_bytes: Vec::new(),
             index_data: Vec::new(),
             commands: Vec::new(),
+            generation: None,
+            images: HashMap::new(),
+        }
+    }
+
+    /// Recreates every GPU object on `device`, after the old device was lost, and uploads
+    /// the managed textures again.
+    fn recreate(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        format: wgpu::TextureFormat,
+    ) {
+        let mut fresh = Self::new(device, format);
+        // `EguiRenderer` implements `Drop`, so its fields are swapped rather than moved out.
+        std::mem::swap(&mut self.pipeline, &mut fresh.pipeline);
+        std::mem::swap(&mut self.locals, &mut fresh.locals);
+        std::mem::swap(&mut self.locals_bind_group, &mut fresh.locals_bind_group);
+        std::mem::swap(&mut self.texture_layout, &mut fresh.texture_layout);
+        std::mem::swap(&mut self.samplers, &mut fresh.samplers);
+        std::mem::swap(&mut self.vertices, &mut fresh.vertices);
+        std::mem::swap(&mut self.indices, &mut fresh.indices);
+        self.textures.clear();
+        for (id, (image, options)) in std::mem::take(&mut self.images) {
+            self.update_texture(device, queue, id, &ImageDelta::full(image, options));
         }
     }
 
@@ -267,8 +298,17 @@ impl EguiRenderer {
             encoder,
             view,
             size,
-            ..
+            format,
+            device_generation,
         } = target;
+
+        if self
+            .generation
+            .is_some_and(|generation| generation != device_generation)
+        {
+            self.recreate(device, queue, format);
+        }
+        self.generation = Some(device_generation);
 
         let mut delta = std::mem::take(&mut self.textures_delta);
         for (id, patches) in &delta.set {
@@ -330,6 +370,7 @@ impl EguiRenderer {
 
         for id in &delta.free {
             self.textures.remove(id);
+            self.images.remove(id);
         }
         // Applied; egui asserts that no delta is dropped unhandled.
         delta.clear();
@@ -412,6 +453,10 @@ impl EguiRenderer {
                 );
                 existing.options = delta.options;
             }
+            if let Some((copy, options)) = self.images.get_mut(&id) {
+                patch_image(Arc::make_mut(copy), [x, y], image);
+                *options = delta.options;
+            }
             let (Ok(x), Ok(y)) = (u32::try_from(x), u32::try_from(y)) else {
                 return;
             };
@@ -444,6 +489,7 @@ impl EguiRenderer {
                     bind_group,
                 },
             );
+            self.images.insert(id, (Arc::clone(image), delta.options));
             wgpu::Origin3d::ZERO
         };
 
@@ -472,6 +518,22 @@ impl Drop for EguiRenderer {
     fn drop(&mut self) {
         // Pending changes die with the GPU textures they were meant for.
         self.textures_delta.clear();
+    }
+}
+
+/// Copies `patch` into `image` with its top-left corner at `[x, y]`, clipped to `image`.
+fn patch_image(image: &mut ColorImage, [x, y]: [usize; 2], patch: &ColorImage) {
+    let width = image.width();
+    let columns = patch.width().min(width.saturating_sub(x));
+    if columns == 0 {
+        return;
+    }
+    for (row, source) in patch.pixels().chunks_exact(patch.width()).enumerate() {
+        let start = (y + row) * width + x;
+        let Some(target) = image.pixels_mut().get_mut(start..start + columns) else {
+            break;
+        };
+        target.copy_from_slice(&source[..columns]);
     }
 }
 
@@ -549,5 +611,141 @@ mod tests {
         assert_eq!(scissor_rect(rect, 2.0, [80, 200]), Some([0, 10, 80, 190]));
         let outside = egui::Rect::from_min_max(egui::pos2(100.0, 0.0), egui::pos2(120.0, 10.0));
         assert_eq!(scissor_rect(outside, 1.0, [80, 200]), None);
+    }
+
+    #[test]
+    fn patches_are_copied_into_the_image_and_clipped() {
+        let red = egui::Color32::RED;
+        let blue = egui::Color32::BLUE;
+        let mut image = ColorImage::filled([4, 3], red);
+        patch_image(&mut image, [1, 1], &ColorImage::filled([2, 1], blue));
+        // Hangs off the right edge: only the column inside is copied.
+        patch_image(&mut image, [3, 2], &ColorImage::filled([2, 1], blue));
+        // Entirely outside: ignored.
+        patch_image(&mut image, [9, 0], &ColorImage::filled([1, 1], blue));
+        let expected = [
+            [red, red, red, red],
+            [red, blue, blue, red],
+            [red, red, red, blue],
+        ];
+        assert_eq!(image.pixels(), expected.as_flattened());
+    }
+
+    fn gpu() -> Option<(wgpu::Device, wgpu::Queue)> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+        let adapter =
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions::default()))
+                .ok()?;
+        pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default())).ok()
+    }
+
+    fn draw(
+        renderer: &mut EguiRenderer,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        generation: u64,
+    ) {
+        let format = wgpu::TextureFormat::Rgba8Unorm;
+        let target = device.create_texture(&wgpu::TextureDescriptor {
+            label: None,
+            size: wgpu::Extent3d {
+                width: 16,
+                height: 16,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            view_formats: &[],
+            texture_binding_view_dimension: None,
+        });
+        let view = target.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        renderer.draw(OverlayTarget {
+            device,
+            queue,
+            encoder: &mut encoder,
+            view: &view,
+            size: [16, 16],
+            format,
+            device_generation: generation,
+        });
+        queue.submit([encoder.finish()]);
+    }
+
+    /// One triangle showing `texture`.
+    fn triangle(texture: TextureId) -> Vec<ClippedPrimitive> {
+        let mut mesh = egui::Mesh::with_texture(texture);
+        let uv = egui::pos2(0.0, 0.0);
+        for pos in [
+            egui::pos2(0.0, 0.0),
+            egui::pos2(16.0, 0.0),
+            egui::pos2(0.0, 16.0),
+        ] {
+            mesh.vertices.push(egui::epaint::Vertex {
+                pos,
+                uv,
+                color: egui::Color32::WHITE,
+            });
+        }
+        mesh.indices = vec![0, 1, 2];
+        vec![ClippedPrimitive {
+            clip_rect: egui::Rect::EVERYTHING,
+            primitive: Primitive::Mesh(mesh),
+        }]
+    }
+
+    /// NFR-5.4: on a new device generation the renderer uploads egui's textures again,
+    /// patches included, although egui never resends them.
+    #[test]
+    fn textures_are_uploaded_again_to_a_new_device() {
+        let Some((device, queue)) = gpu() else {
+            eprintln!("No GPU adapter; skipping");
+            return;
+        };
+        let font = TextureId::Managed(0);
+        let options = TextureOptions::LINEAR;
+        let mut delta = TexturesDelta::default();
+        delta.set.insert(
+            font,
+            [ImageDelta::full(
+                ColorImage::filled([4, 4], egui::Color32::RED),
+                options,
+            )]
+            .into(),
+        );
+        let mut renderer = EguiRenderer::new(&device, wgpu::TextureFormat::Rgba8Unorm);
+        renderer.set_frame(Vec::new(), delta, 1.0);
+        draw(&mut renderer, &device, &queue, 0);
+
+        let mut patch = TexturesDelta::default();
+        patch.set.insert(
+            font,
+            [ImageDelta::partial(
+                [0, 0],
+                ColorImage::filled([1, 1], egui::Color32::BLUE),
+                options,
+            )]
+            .into(),
+        );
+        renderer.set_frame(Vec::new(), patch, 1.0);
+        draw(&mut renderer, &device, &queue, 0);
+
+        let Some((new_device, new_queue)) = gpu() else {
+            return;
+        };
+        device.destroy();
+        // Drawing with objects from the old device would be a validation error (a panic).
+        renderer.set_frame(triangle(font), TexturesDelta::default(), 1.0);
+        draw(&mut renderer, &new_device, &new_queue, 1);
+        assert_eq!(renderer.commands.len(), 1);
+
+        assert!(renderer.textures.contains_key(&font));
+        let (image, _) = &renderer.images[&font];
+        assert_eq!(image.pixels()[0], egui::Color32::BLUE);
+        assert_eq!(image.pixels()[1], egui::Color32::RED);
+        assert_eq!(renderer.generation, Some(1));
     }
 }

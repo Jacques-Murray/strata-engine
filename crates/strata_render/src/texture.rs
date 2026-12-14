@@ -12,6 +12,29 @@ pub enum SamplerFilter {
     Linear,
 }
 
+/// How a texture's RGB values are stored.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum ColorSpace {
+    /// sRGB-encoded colour (`Rgba8UnormSrgb`), decoded to linear when sampled: pictures,
+    /// sprites, base colour and emissive maps.
+    #[default]
+    Srgb,
+    /// Linear data (`Rgba8Unorm`), sampled as stored: normal, metallic-roughness and
+    /// occlusion maps.
+    Linear,
+}
+
+impl ColorSpace {
+    /// The RGBA8 texture format for this colour space.
+    #[must_use]
+    pub const fn rgba8_format(self) -> wgpu::TextureFormat {
+        match self {
+            Self::Srgb => wgpu::TextureFormat::Rgba8UnormSrgb,
+            Self::Linear => wgpu::TextureFormat::Rgba8Unorm,
+        }
+    }
+}
+
 /// Borrowed, tightly packed RGBA8 pixel data (`width * height * 4` bytes, row-major).
 #[derive(Debug, Clone, Copy)]
 pub struct Rgba8Image<'a> {
@@ -59,6 +82,8 @@ pub struct Texture2D {
     pub(crate) view: wgpu::TextureView,
     /// The filter the texture was created with.
     pub(crate) filter: SamplerFilter,
+    /// How its colour is stored.
+    pub(crate) color_space: ColorSpace,
 }
 
 impl Texture2D {
@@ -88,7 +113,7 @@ impl Texture2D {
         })
     }
 
-    /// Uploads raw RGBA8 pixel bytes to a new GPU texture.
+    /// Uploads raw sRGB RGBA8 pixel bytes to a new GPU texture.
     ///
     /// # Errors
     /// Returns an error string if the image is empty, exceeds the device's maximum 2D texture
@@ -100,6 +125,33 @@ impl Texture2D {
         id: TextureId,
         image: Rgba8Image<'_>,
         filter: SamplerFilter,
+        label: Option<&str>,
+    ) -> Result<Self, String> {
+        Self::from_rgba8_in(
+            device,
+            queue,
+            layout,
+            id,
+            image,
+            filter,
+            ColorSpace::Srgb,
+            label,
+        )
+    }
+
+    /// Uploads raw RGBA8 pixel bytes stored in `color_space` to a new GPU texture.
+    ///
+    /// # Errors
+    /// As [`Texture2D::from_rgba8`].
+    #[allow(clippy::too_many_arguments)] // The GPU handles plus what describes the texture.
+    pub fn from_rgba8_in(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        layout: &wgpu::BindGroupLayout,
+        id: TextureId,
+        image: Rgba8Image<'_>,
+        filter: SamplerFilter,
+        color_space: ColorSpace,
         label: Option<&str>,
     ) -> Result<Self, String> {
         let Rgba8Image {
@@ -121,7 +173,7 @@ impl Texture2D {
             mip_level_count: 1,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: wgpu::TextureFormat::Rgba8UnormSrgb,
+            format: color_space.rgba8_format(),
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
             texture_binding_view_dimension: None,
@@ -183,6 +235,7 @@ impl Texture2D {
             bind_group,
             view,
             filter,
+            color_space,
         })
     }
 
@@ -200,9 +253,7 @@ impl Texture2D {
         filter: SamplerFilter,
         label: Option<&str>,
     ) -> Result<Self, String> {
-        let img = image::load_from_memory(bytes)
-            .map_err(|e| format!("Failed to decode image bytes: {e}"))?
-            .to_rgba8();
+        let img = decode_rgba8(bytes)?;
         let (width, height) = img.dimensions();
         Self::from_rgba8(
             device,
@@ -218,6 +269,49 @@ impl Texture2D {
             label,
         )
     }
+}
+
+/// Decodes PNG or JPEG bytes to RGBA8.
+pub(crate) fn decode_rgba8(bytes: &[u8]) -> Result<image::RgbaImage, String> {
+    image::load_from_memory(bytes)
+        .map(|image| image.to_rgba8())
+        .map_err(|e| format!("Failed to decode image bytes: {e}"))
+}
+
+/// Reads an RGBA8 texture back from the GPU, row by row without padding. Its width times 4
+/// must be a multiple of 256 bytes.
+#[cfg(test)]
+pub(crate) fn read_rgba8(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    texture: &wgpu::Texture,
+) -> Vec<u8> {
+    let (width, height) = (texture.width(), texture.height());
+    let readback = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("Readback"),
+        size: u64::from(width * height * 4),
+        usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+        mapped_at_creation: false,
+    });
+    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+    encoder.copy_texture_to_buffer(
+        texture.as_image_copy(),
+        wgpu::TexelCopyBufferInfo {
+            buffer: &readback,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(width * 4),
+                rows_per_image: Some(height),
+            },
+        },
+        texture.size(),
+    );
+    queue.submit([encoder.finish()]);
+    readback
+        .slice(..)
+        .map_async(wgpu::MapMode::Read, |r| r.unwrap());
+    device.poll(wgpu::PollType::wait_indefinitely()).unwrap();
+    readback.slice(..).get_mapped_range().unwrap().to_vec()
 }
 
 #[cfg(test)]

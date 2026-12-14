@@ -48,7 +48,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 ```
 
-CI also builds the docs with warnings denied (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`), checks the build on the MSRV without the editor (`cargo +1.87 check --workspace --exclude strata_editor --exclude phase5_editor --exclude phase6_3d_scene --all-targets --features strata_app/physics,strata_app/audio,strata_app/assets`) and the editor on Rust 1.95 (`cargo +1.95 check -p strata_editor -p strata_app -p phase5_editor -p phase6_3d_scene --all-targets --all-features`), and runs the tests on Windows and macOS. Only the editor and the examples that use it may use Rust newer than 1.87 (for example let chains).
+CI also builds the docs with warnings denied (`RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps`), checks the build on the MSRV without the editor (`cargo +1.87 check --workspace --exclude strata_editor --exclude phase5_editor --exclude phase6_3d_scene --all-targets --features strata_app/physics,strata_app/audio,strata_app/assets`) and the editor on Rust 1.95 (`cargo +1.95 check -p strata_editor -p strata_app -p phase5_editor -p phase6_3d_scene --all-targets --all-features`), runs the tests on Windows and macOS, runs `cargo +nightly miri test -p strata_ecs` (install it with `rustup toolchain install nightly --component miri`), checks the dependency graph (`python3 scripts/check_dependency_graph.py`), and checks that each headless crate keeps at least 80 % line coverage (`cargo llvm-cov -p <crate> --fail-under-lines 80`; install it with `cargo install cargo-llvm-cov` and `rustup component add llvm-tools-preview`). Only the editor and the examples that use it may use Rust newer than 1.87 (for example let chains).
 
 ## Engineering rules
 
@@ -56,7 +56,7 @@ These rules come from the [SRS](docs/SRS.md). Reviewers will check them.
 
 ### Architecture and dependencies
 
-- **Respect the dependency graph** ([SRS §2.2.1](docs/SRS.md#221-dependency-graph-normative)). In particular, `strata_core`, `strata_ecs`, `strata_input`, `strata_physics` and `strata_assets` **must not** depend on `winit` or `wgpu`. If a change seems to need a new edge between crates, raise it in an issue first.
+- **Respect the dependency graph** ([SRS §2.2.1](docs/SRS.md#221-dependency-graph-normative)). In particular, `strata_core`, `strata_ecs`, `strata_input`, `strata_physics` and `strata_assets` **must not** depend on `winit` or `wgpu`. If a change seems to need a new edge between crates, raise it in an issue first. Any new dependency, external ones included, must be added to the §2.2.1 block; `python3 scripts/check_dependency_graph.py` (run in CI) fails otherwise.
 - **Add dependencies through `[workspace.dependencies]`** in the root `Cargo.toml`, and reference them with `{ workspace = true }`. When you add or bump a dependency, update the version table in [SRS §1.4.1](docs/SRS.md#141-package-versions). If it raises the MSRV, update `rust-version` too.
 - **Prefer existing crates in the stack** to new ones. Every new dependency adds compile time and maintenance.
 

@@ -81,7 +81,7 @@ impl Clock {
         }
     }
 
-    /// Advances the clock and returns the clamped elapsed time since the last calll.
+    /// Advances the clock and returns the clamped elapsed time since the last call.
     pub fn tick(&mut self) -> Duration {
         let now = Instant::now();
         let raw_delta = now.saturating_duration_since(self.last_tick);
@@ -229,5 +229,45 @@ mod tests {
         );
         assert!(FixedTimestep::from_hz(f64::NAN).is_err());
         assert!(FixedTimestep::from_hz(f64::INFINITY).is_err());
+    }
+
+    #[test]
+    fn timestep_error_explains_the_frequency() {
+        let message = TimestepError::InvalidFrequency(-30.0).to_string();
+        assert_eq!(
+            message,
+            "invalid tick frequency (-30 Hz): must be finite and > 0.0"
+        );
+    }
+
+    #[test]
+    fn step_duration_is_the_reciprocal_of_the_frequency() {
+        let timestep = FixedTimestep::from_hz(50.0).expect("50 Hz is valid");
+        assert_eq!(timestep.step_duration(), Duration::from_millis(20));
+    }
+
+    #[test]
+    fn clock_clamps_long_frames() {
+        let mut clamped = Clock::new(Duration::ZERO);
+        std::thread::sleep(Duration::from_millis(2));
+        assert_eq!(clamped.tick(), Duration::ZERO);
+
+        let mut clock = Clock::default();
+        std::thread::sleep(Duration::from_millis(2));
+        let delta = clock.tick();
+        assert!(delta >= Duration::from_millis(2), "{delta:?}");
+        assert!(delta <= Duration::from_millis(250), "{delta:?}");
+    }
+
+    #[test]
+    fn game_logic_hooks_default_to_doing_nothing() {
+        let mut game = MockGame::new();
+        game.on_init(&mut ());
+        game.on_resize(1280, 720);
+        game.on_update(Duration::from_millis(16));
+        game.on_render(&mut (), 0.5);
+        assert_eq!(game.frame_updates, 1);
+        assert_eq!(game.fixed_updates, 0);
+        assert_eq!(game.clear_color(), [0.08, 0.10, 0.14, 1.0]);
     }
 }

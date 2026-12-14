@@ -10,11 +10,13 @@ repository.workspace = true
 publish = false
 
 [dependencies]
-strata_app = { workspace = true, features = ["editor"] }
+strata_app = { workspace = true, features = ["editor", "gltf"] }
 strata_core = { workspace = true }
 # `#[derive(Reflect)]` expands to paths in `strata_ecs`, so the crate is a direct dependency.
 strata_ecs = { workspace = true }
 env_logger = { workspace = true }
+# Encodes the generated model's textures (`--write-model`).
+image = { workspace = true }
 log = { workspace = true }
 
 [lints]

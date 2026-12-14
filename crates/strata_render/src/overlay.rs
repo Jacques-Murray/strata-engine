@@ -16,6 +16,10 @@ pub struct OverlayTarget<'a> {
     pub size: [u32; 2],
     /// Surface colour format.
     pub format: wgpu::TextureFormat,
+    /// How many times the GPU device has been recreated after being lost (NFR-5.4). When it
+    /// changes, every resource the overlay made on an earlier device is gone and must be
+    /// created again on `device`.
+    pub device_generation: u64,
 }
 
 /// Something drawn after the sprites, in a render pass of its own (SRS §3.1.2: the editor

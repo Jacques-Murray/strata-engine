@@ -17,7 +17,7 @@
 Strata is a Cargo workspace of small, decoupled crates. Each subsystem (core loop, rendering, input, ECS, physics, audio, assets, editor) lives in its own crate with an explicit dependency graph defined in the specification. The engine is built in **phases**, and each phase ships a runnable example binary that demonstrates and verifies what it added.
 
 > [!WARNING]
-> Strata is in **early development** (Phase 6 of 6, in progress). APIs change without notice and nothing is published to crates.io yet. Use it to learn or experiment, or contribute to it. It is not ready for production games.
+> Strata is in **early development** (all six phases of v1 done). APIs change without notice and nothing is published to crates.io yet. Use it to learn or experiment, or contribute to it. It is not ready for production games.
 
 ## Table of contents
 
@@ -51,10 +51,12 @@ Strata is a Cargo workspace of small, decoupled crates. Each subsystem (core loo
 - **Assets and hot reload.** `strata_assets` loads files on background threads and hands out reference-counted `Handle<T>`s; a path loads once while any handle is alive. Text, raw bytes, PNG/JPEG images and scenes are built in, and games can register their own loaders. In debug builds a file watcher reloads changed assets; a broken edit keeps the last good value. The renderer re-uploads reloaded textures under the same id and recompiles a reloaded sprite shader; a shader with errors is reported with its line and column and the previous one keeps drawing.
 - **Reflection and `.ron` scenes.** `#[derive(Reflect)]` turns a component into a dynamic `Value` and back. Registered in a `TypeRegistry` under a stable name, components can be saved to and loaded from human-readable `.ron` scenes, with entity references remapped on load.
 - **In-engine editor.** <kbd>F12</kbd> opens an `egui` overlay over the running game: a hierarchy of entities with spawn, duplicate and despawn; an inspector that edits any registered component live; and diagnostics with FPS, a frame-time graph, draw calls and the entity count. While the overlay has focus, input does not reach the game.
-- **3D meshes with a perspective camera.** `Camera3D` is a right-handed perspective camera with `0..1` depth, driven by an `OrbitController` (drag to orbit, pan, scroll to zoom) or a first-person `FlyController`; both take plain mouse and key deltas, so any input source can drive them. Meshes are drawn into a `Depth32Float` depth buffer with hardware back-face culling, and each frame frustum-culls them by bounding sphere on the CPU, then sorts them by material and mesh so equal pairs draw in one instanced call. `MeshData` builds boxes, spheres and planes, computes normals, and generates `MikkTSpace` tangents. In an `EcsApp`, `add_3d` draws every entity with a `Transform3D` and a `MeshInstance`; sprites draw on top as a HUD, and the editor shows the 3D components and how many meshes were culled.
+- **3D meshes with a perspective camera.** `Camera3D` is a right-handed perspective camera with `0..1` depth, driven by an `OrbitController` (drag to orbit, pan, scroll to zoom) or a first-person `FlyController`; both take plain mouse and key deltas, so any input source can drive them. Meshes are drawn into a `Depth32Float` depth buffer with hardware back-face culling, and each frame frustum-culls them by bounding sphere on the CPU, then sorts them by material and mesh so equal pairs draw in one instanced call. `MeshData` builds boxes, spheres and planes, computes normals, and generates `MikkTSpace` tangents. Transforms that mirror a mesh keep their front faces. In an `EcsApp`, `add_3d` draws every entity with a `Transform3D` and a `MeshInstance` or `ModelInstance`; sprites draw on top as a HUD, and the editor shows the 3D components and how many meshes were culled.
+- **PBR materials and lights.** Meshes are shaded with glTF's metallic-roughness model (GGX specular, Smith visibility, Schlick Fresnel): base colour, metallic-roughness, normal, occlusion and emissive maps with their factors. Up to 4 directional lights and 32 point lights (the nearest to the camera) light each frame, over a sky/ground ambient term, and Khronos PBR Neutral tone mapping keeps bright scenes from clipping. In an `EcsApp`, `DirectionalLight` and `PointLight` are components, placed by the entity's `Transform3D` and editable in the inspector.
+- **glTF 2.0 models.** With the `gltf` feature, `GltfModel::load` reads `.gltf` (with external or embedded buffers and images) and `.glb` files: meshes, materials, textures and the node hierarchy. `create_model` uploads one, putting each texture in the right colour space and sharing meshes and materials between nodes, and returns a `Model` to draw at any transform.
 - **Headless core.** `strata_core`, `strata_ecs`, `strata_input`, `strata_physics` and `strata_assets` have no dependency on `winit` or `wgpu`, so their tests run without a GPU or a display server.
 
-**Planned** (see [Roadmap](#roadmap)): glTF loading, PBR materials, and directional and point lights.
+**Not yet** (beyond v1): shadows, image-based lighting, transparency, skinned and animated glTF models, and mipmaps.
 
 ## Roadmap
 
@@ -67,7 +69,7 @@ The full specification, including every functional and non-functional requiremen
 | 3 | Entity Component System and input | `strata_ecs`, `strata_input` | `phase3_ecs_input` | ✅ Done |
 | 4 | 2D physics and positional audio | `strata_physics`, `strata_audio` | `phase4_physics_audio` | ✅ Done |
 | 5 | Assets, scene serialisation, editor UI | `strata_assets`, `strata_editor` | `phase5_editor` | ✅ Done |
-| 6 | 3D rendering (perspective, depth, glTF, PBR) | `strata_render` (3D) | `phase6_3d_scene` | 🚧 In progress (camera, depth, meshes and culling done; glTF and PBR next) |
+| 6 | 3D rendering (perspective, depth, glTF, PBR) | `strata_render` (3D) | `phase6_3d_scene` | ✅ Done |
 
 A phase is complete only when its acceptance criteria ([SRS §6](docs/SRS.md#6-verification--acceptance-criteria)) pass.
 
@@ -163,9 +165,11 @@ cargo run -p phase5_editor
 cargo run -p phase5_editor -- --editor        # start with the editor open
 cargo run -p phase5_editor -- --poll-assets   # poll for file changes (see Troubleshooting)
 
-# Phase 6: a 3D field of instanced, frustum-culled meshes with orbit and fly cameras.
+# Phase 6: a glTF model, PBR materials and moving lights over a field of instanced,
+# frustum-culled meshes, with orbit and fly cameras.
 cargo run -p phase6_3d_scene --release
 cargo run -p phase6_3d_scene --release -- --editor   # start with the editor open
+cargo run -p phase6_3d_scene -- --write-model        # regenerate assets/models/beacon.glb
 ```
 
 Phase 3 controls:
@@ -213,10 +217,11 @@ Phase 6 controls:
 | Mouse wheel | Zoom |
 | <kbd>Tab</kbd> | Switch between orbit and fly mode |
 | <kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd>, <kbd>Q</kbd>/<kbd>E</kbd>, <kbd>Shift</kbd> | Fly forward, back and sideways, down and up, faster |
+| <kbd>Space</kbd> | Pause or resume the orbiting lights |
 | <kbd>F12</kbd> | Open or close the editor overlay |
 | <kbd>Esc</kbd> | Quit |
 
-The editor's Diagnostics panel counts the meshes drawn and culled: most of the field is outside the view from any one spot, and its 570-odd props draw in about a dozen instanced calls.
+The centrepiece is [`assets/models/beacon.glb`](examples/phase6_3d_scene/assets/models), which the example generates itself (so the repository carries no third-party art): normal-mapped stone with packed occlusion/roughness/metallic, brushed bronze, a glowing lamp, and a mirrored fin. In front of it, two rows of spheres show roughness from 0.05 to 1, dielectric and metal; three coloured point lights circle them. In the editor, select a light or a sphere and change its colour, intensity or transform. The Diagnostics panel counts the meshes drawn and culled: most of the field is outside the view from any one spot, and its 570-odd props draw in about a dozen instanced calls.
 
 In the Phase 5 editor, select the player (or any entity) in the Hierarchy and drag a `Transform2D` value in the Inspector: the sprite moves in the same frame. While the demo runs, edit and save files under [`examples/phase5_editor/assets`](examples/phase5_editor/assets): a texture in `textures/`, the sprite shader `shaders/sprite.wgsl` (try a mistake: it is reported and the old shader keeps drawing), or the level `scenes/level.ron`, which respawns.
 
@@ -433,12 +438,15 @@ Once the handle is loaded, `level.get()` gives the `Scene`; `scene.spawn_into(wo
 
 ### 3D scenes
 
-`EcsApp::add_3d` turns on 3D drawing. Create meshes and materials once the GPU exists, then spawn entities with a `Transform3D` and a `MeshInstance`; the `Camera3D` resource is the viewpoint.
+`EcsApp::add_3d` turns on 3D drawing. Create meshes, materials and models once the GPU exists, then spawn entities with a `Transform3D` and a `MeshInstance` or `ModelInstance`, and light them with `DirectionalLight` and `PointLight` entities; the `Camera3D` resource is the viewpoint and the `AmbientLight` resource the light from everywhere else.
 
 ```rust
-use strata_app::ecs::EcsApp;
+use strata_app::ecs::{EcsApp, Models};
 use strata_app::strata_ecs::{ResMut, Stage};
-use strata_app::strata_render::{Camera3D, Material, MeshData, MeshInstance, OrbitController};
+use strata_app::strata_render::{
+    Camera3D, DirectionalLight, GltfModel, Material, MeshData, MeshInstance, ModelInstance,
+    OrbitController, PointLight,
+};
 use strata_core::Transform3D;
 use strata_core::math::Vec3;
 
@@ -448,22 +456,34 @@ fn orbit(mut camera: ResMut<Camera3D>, mut rig: ResMut<OrbitController>) {
 }
 
 fn setup(app: &mut EcsApp) -> Result<(), Box<dyn std::error::Error>> {
-    app.add_3d()?; // Camera3D, MeshQueue, and the system that queues every MeshInstance
+    app.add_3d()?; // Camera3D, AmbientLight, Models, and the systems that queue meshes and lights
     app.world_mut().insert_resource(OrbitController::default());
     app.add_system(Stage::Update, orbit)?;
     app.on_init(|world, renderer| {
         let cube = renderer.create_mesh(&MeshData::cuboid(Vec3::ONE)).unwrap();
-        let red = renderer.create_material(Material::color([0.9, 0.2, 0.2, 1.0])).unwrap();
+        let gold = Material::color([1.0, 0.78, 0.34, 1.0]).with_metallic_roughness(1.0, 0.3);
+        let gold = renderer.create_material(gold).unwrap();
         world.spawn((
             Transform3D::from_xyz(0.0, 0.5, 0.0),
-            MeshInstance { mesh: cube, material: red },
+            MeshInstance { mesh: cube, material: gold },
         ));
+
+        // A glTF model (strata_app's `gltf` feature), drawn wherever an entity puts it.
+        let gltf = GltfModel::load("assets/model.glb").unwrap();
+        let model = renderer.create_model(&gltf).unwrap();
+        let model = world.resource_mut::<Models>().unwrap().add(model);
+        world.spawn((Transform3D::from_xyz(3.0, 0.0, 0.0), ModelInstance { model }));
+
+        world.spawn((Transform3D::IDENTITY, DirectionalLight::default())); // the sun
+        world.spawn((Transform3D::from_xyz(0.0, 3.0, 2.0), PointLight::default()));
     });
     Ok(())
 }
 ```
 
-Outside the ECS, `Renderer2D` offers the same: `set_camera3d`, `create_mesh`, `create_material` and `draw_mesh`. Meshes are drawn first, depth-tested and culled, and sprites on top.
+Outside the ECS, `Renderer2D` offers the same: `set_camera3d`, `create_mesh`, `create_material`, `create_model`, `draw_mesh` (`model.draws(transform)` gives a model's meshes) and `lights_mut`. Meshes are drawn first, depth-tested and culled, and sprites on top.
+
+Material textures must be in the right colour space: base colour and emissive maps are sRGB (`create_texture_rgba8`), normal, metallic-roughness and occlusion maps linear (`create_linear_texture_rgba8`). glTF models get this right by themselves.
 
 ### Frame lifecycle
 
@@ -499,9 +519,9 @@ strata-engine/
 │   ├── strata_audio/       kira-backed sound effects, music, positional audio, null backend
 │   ├── strata_assets/      Asset server, handles, hot reload, .ron scenes (no GPU)
 │   ├── strata_render/      wgpu context, swapchain, WGSL shaders, 2D and 3D cameras, textures, sprite batching,
-│   │                       meshes, depth buffer, culling, GPU hot reload
+│   │                       meshes, depth buffer, culling, PBR materials and lights, glTF, GPU hot reload
 │   ├── strata_editor/      egui overlay: hierarchy, inspector, diagnostics (Rust 1.95)
-│   └── strata_app/         winit runner, Renderer2D, EcsApp + gilrs (features `ecs`, `physics`, `audio`, `assets`, `editor`)
+│   └── strata_app/         winit runner, Renderer2D, EcsApp + gilrs (features `ecs`, `physics`, `audio`, `assets`, `gltf`, `editor`)
 └── examples/
     ├── phase1_window/
     ├── phase2_sprites/
@@ -522,13 +542,13 @@ strata-engine/
 | [`strata_physics`](crates/strata_physics) | Deterministic 2D rigid-body simulation run as an ECS system. | `RigidBody`, `Collider`, `PhysicsWorld`, `CollisionEvent`, `RayHit` |
 | [`strata_audio`](crates/strata_audio) | Sound playback and spatialization over `kira`, with a null backend. | `AudioEngine`, `AudioEmitter`, `AudioListener`, `PlaySettings` |
 | [`strata_assets`](crates/strata_assets) | Background asset loading with reference-counted handles, hot reload, and `.ron` scenes. | `AssetServer`, `Handle`, `AssetEvent`, `Scene`, `Image`, `Text` |
-| [`strata_render`](crates/strata_render) | GPU device and surface lifetime, the sprite and mesh pipelines and WGSL shaders: the 3D camera and its controllers, meshes and tangents, the depth buffer, frustum culling and instancing. With the `assets` feature, textures and the sprite shader load through `strata_assets` and reload on the GPU; `FrameOverlay` lets the editor draw over the scene. | `RenderContext`, `Camera2D`, `Camera3D`, `OrbitController`, `FlyController`, `SpriteBatcher`, `Sprite`, `MeshData`, `Material`, `MeshInstance`, `FrameOverlay` |
+| [`strata_render`](crates/strata_render) | GPU device and surface lifetime, the sprite and mesh pipelines and WGSL shaders: the 3D camera and its controllers, meshes and tangents, the depth buffer, frustum culling and instancing, PBR materials and lights. With the `gltf` feature, `.gltf` and `.glb` models; with the `assets` feature, textures and the sprite shader load through `strata_assets` and reload on the GPU; `FrameOverlay` lets the editor draw over the scene. | `RenderContext`, `Camera2D`, `Camera3D`, `OrbitController`, `FlyController`, `SpriteBatcher`, `Sprite`, `MeshData`, `Material`, `MeshInstance`, `Lights`, `DirectionalLight`, `PointLight`, `GltfModel`, `Model`, `ModelInstance`, `FrameOverlay` |
 | [`strata_editor`](crates/strata_editor) | The F12 editor overlay, with its own `egui` renderer on the engine's `wgpu`. | `Editor`, `FrameStats` |
-| [`strata_app`](crates/strata_app) | OS event loop, wiring of the fixed timestep, and the renderer frontend handed to games. With the `ecs` feature, translates OS and `gilrs` events into `InputState` and drives the ECS schedule (`add_3d` for meshes); `physics` and `audio` plug in Phase 4, `assets` and `editor` in Phase 5. | `EngineApp`, `EngineConfig`, `Renderer2D`, `EcsApp`, `MeshQueue` |
+| [`strata_app`](crates/strata_app) | OS event loop, wiring of the fixed timestep, and the renderer frontend handed to games. With the `ecs` feature, translates OS and `gilrs` events into `InputState` and drives the ECS schedule (`add_3d` for meshes, models and lights); `physics` and `audio` plug in Phase 4, `assets` and `editor` in Phase 5, `gltf` in Phase 6. | `EngineApp`, `EngineConfig`, `Renderer2D`, `EcsApp`, `MeshQueue`, `LightQueue`, `Models` |
 
 ### Dependency graph
 
-Crates may depend only along the edges listed in [SRS §2.2.1](docs/SRS.md#221-dependency-graph-normative). Any other edge is a defect.
+Crates may depend only along the edges listed in [SRS §2.2.1](docs/SRS.md#221-dependency-graph-normative). Any other edge is a defect, and CI rejects it.
 
 ```text
 strata_core    → glam, log                         (no winit, no wgpu)
@@ -557,6 +577,7 @@ strata_app     → strata_core, strata_render (+ winit, wgpu, pollster)
 - **Memory safety.** `unsafe` is forbidden workspace-wide, `strata_ecs` included. The SRS allows an exception there for type-erased storage, which would require `// SAFETY:` comments, tests and a passing `cargo miri test`; the current ECS does not need it.
 - **Determinism.** Gameplay runs in fixed ticks with a deterministic system order, storage-order iteration (never `HashMap` order) and a seeded RNG. The guarantee covers the same binary on the same machine; cross-platform bit-exactness is not a goal.
 - **No allocations in steady state.** Render loops reuse pre-allocated buffers (`Vec::clear`) and sort in place.
+- **Graceful GPU recovery.** Every surface error is handled without a panic, and a lost GPU device is replaced: the renderer keeps CPU copies of texture pixels and mesh data and recreates every resource under the same id. Code that makes its own GPU resources from `RenderContext::device` should recreate them when `device_generation` changes, as the editor overlay does.
 - **Each phase is runnable.** Every phase ends with an example binary that exercises what it introduced.
 
 ## Development workflow
@@ -569,7 +590,7 @@ cargo clippy --workspace --all-targets --all-features -- -D warnings
 cargo test --workspace --all-features
 ```
 
-Clippy runs with `all` and `pedantic` enabled at the workspace level. CI also runs the tests on Linux, Windows and macOS, builds the rustdoc with warnings as errors, checks the build on the MSRV (1.87, without the editor and the examples that use it) and those on Rust 1.95, and verifies that the headless crates never depend on `winit` or `wgpu`. Planned quality gates include ≥ 80 % line coverage for headless crates (`cargo llvm-cov`).
+Clippy runs with `all` and `pedantic` enabled at the workspace level. CI also runs the tests on Linux, Windows and macOS, builds the rustdoc with warnings as errors, checks the build on the MSRV (1.87, without the editor and the examples that use it) and those on Rust 1.95, and verifies that the headless crates never depend on `winit` or `wgpu`, checks every dependency edge against [SRS §2.2.1](docs/SRS.md#221-dependency-graph-normative) (`python3 scripts/check_dependency_graph.py`), runs `strata_ecs`'s tests under Miri, and checks that each headless crate keeps at least 80 % line coverage (`cargo llvm-cov`).
 
 ### Pinned dependency versions
 

@@ -59,8 +59,12 @@ jobs:
         os: [ubuntu-latest, windows-latest, macos-latest]
     steps:
       - uses: actions/checkout@v7
+      # Mesa's lavapipe gives the Linux runner a software Vulkan GPU, so the rendering tests
+      # (device recovery, shader diagnostics, lighting) run there instead of being skipped.
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_DEPS
+          mesa-vulkan-drivers
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --all-features --locked
@@ -90,7 +94,7 @@ jobs:
       # Everything but the editor, which needs a newer Rust (checked in `msrv-editor`).
       - run: >-
           cargo check --workspace --exclude strata_editor --exclude phase5_editor
-          --exclude phase6_3d_scene --all-targets --features strata_app/physics,strata_app/audio,strata_app/assets
+          --exclude phase6_3d_scene --all-targets --features strata_app/physics,strata_app/audio,strata_app/assets,strata_app/gltf
           --locked
 
   msrv-editor:
@@ -107,14 +111,35 @@ jobs:
           cargo check -p strata_editor -p strata_app -p phase5_editor -p phase6_3d_scene
           --all-targets --all-features --locked
 
+  dependency-graph:
+    name: Dependency graph (NFR-5.9)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      # Every direct dependency of every workspace crate must be listed in SRS §2.2.1.
+      - run: python3 scripts/check_dependency_graph.py
+
+  miri:
+    name: Miri (NFR-5.8)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@nightly
+        with:
+          components: miri
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo miri setup
+      - run: cargo miri test -p strata_ecs --locked
+
   headless:
     name: Headless crates (SRS §2.5)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@stable
-      # Headless crates must never depend on winit or wgpu, so their tests run without a GPU or
-      # a display server.
+      # Headless crates must never depend on winit or wgpu, even indirectly, so their tests run
+      # without a GPU or a display server. (The dependency-graph job checks direct edges.)
       - name: Check dependency graph
         run: |
           for crate in strata_core strata_ecs strata_ecs_macros strata_input strata_physics strata_assets; do
@@ -122,4 +147,24 @@ jobs:
               echo "::error::$crate depends on winit/wgpu, which SRS §2.2.1 forbids"
               exit 1
             fi
+          done
+
+  coverage:
+    name: Coverage (NFR-5.6)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: Swatinem/rust-cache@v2
+      # Each headless crate must keep at least 80 % line coverage on its own, so a well-tested
+      # crate cannot hide a poorly tested one.
+      - name: Check line coverage per crate
+        run: |
+          for crate in strata_core strata_ecs strata_input strata_physics strata_assets; do
+            echo "::group::$crate"
+            cargo llvm-cov -p "$crate" --locked --summary-only --fail-under-lines 80
+            echo "::endgroup::"
           done
